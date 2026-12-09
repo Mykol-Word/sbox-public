@@ -160,7 +160,7 @@ internal static class EditorContentBuild
 			AssetSystem.DeleteOrphans();
 		}
 
-		var epoch = IAssetSystem.GetContentChangeEpoch();
+		var epoch = ContentEpoch();
 		if ( epoch != seenEpoch )
 		{
 			seenEpoch = epoch;
@@ -169,6 +169,11 @@ internal static class EditorContentBuild
 
 		if ( (epoch != builtEpoch || cloudEpoch != builtCloudEpoch) && sinceChange > Debounce && retryAfter ) incrementalBuild = Update( false );
 	}
+
+	/// <summary>
+	/// Goes up as content changes: as the managed asset system's watch sees it with that on, else as native's does.
+	/// </summary>
+	static int ContentEpoch() => AssetSystem.IsManaged ? AssetSystem.ContentEpoch : IAssetSystem.GetContentChangeEpoch();
 
 	[Event( "package.changed.installed" )]
 	static void PackageInstalled( Package _ )
@@ -196,7 +201,8 @@ internal static class EditorContentBuild
 			// Changes made before this build (the .meta files asset registration writes) are ones it sees, so count
 			// them now rather than when the watcher next delivers them
 			IAssetSystem.RunFrame();
-			var epoch = IAssetSystem.GetContentChangeEpoch();
+			var epoch = ContentEpoch();
+			var nativeEpoch = IAssetSystem.GetContentChangeEpoch();
 
 			var roots = Roots( project );
 			IReadOnlyList<ContentRoot> cloudRoots = roots;
@@ -262,7 +268,7 @@ internal static class EditorContentBuild
 			}
 
 			AssetCompiles.Settle( report, roots );
-			Publish( report, epoch );
+			Publish( report, nativeEpoch );
 			if ( generation == codeGeneration )
 			{
 				builtEpoch = epoch;

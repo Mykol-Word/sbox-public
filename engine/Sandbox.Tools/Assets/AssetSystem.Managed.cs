@@ -42,6 +42,17 @@ public static partial class AssetSystem
 	[SkipHotload] static readonly List<(BaseFileSystem FileSystem, FileWatch Watch)> rootWatches = new();
 
 	/// <summary>
+	/// Goes up as files in the content roots change, other than what the content build just published: what starts
+	/// the next build.
+	/// </summary>
+	internal static int ContentEpoch { get; private set; }
+
+	/// <summary>
+	/// Files the content build published that the watch hasn't reported yet.
+	/// </summary>
+	[SkipHotload] static readonly HashSet<string> publishedFiles = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>
 	/// The native asset system's asset for the same file, for what only native code can do. The asset itself if it's
 	/// native; null if native has none.
 	/// </summary>
@@ -229,12 +240,17 @@ public static partial class AssetSystem
 	static void FilesChanged( string root, List<string> files )
 	{
 		var changed = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		var contentChanged = false;
 
 		foreach ( var file in files )
 		{
-			changed.UnionWith( Index.Refresh( root + file.TrimStart( '/' ) ) );
+			var path = root + file.TrimStart( '/' );
+			changed.UnionWith( Index.Refresh( path ) );
+
+			if ( !publishedFiles.Remove( Path.GetFullPath( path ) ) ) contentChanged = true;
 		}
 
+		if ( contentChanged ) ContentEpoch++;
 		if ( changed.Count == 0 ) return;
 
 		Graph.Refresh( changed );
@@ -261,6 +277,8 @@ public static partial class AssetSystem
 
 		foreach ( var file in files )
 		{
+			publishedFiles.Add( Path.GetFullPath( file ) );
+
 			foreach ( var path in Index.Refresh( file ) )
 			{
 				Track( path );
