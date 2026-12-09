@@ -98,15 +98,33 @@ internal static class GltfModels
 
 	static Model Build( GltfFile file, string path )
 	{
-		var builder = Model.Builder.WithName( path );
+		// Mass from the collision's volume and density, as a vmdl that sets none
+		var builder = Model.Builder.WithName( path ).WithMass( 0 );
 		var materials = new Dictionary<int, Material>();
 
 		foreach ( var (node, world) in MeshNodes( file.Document ) )
 		{
-			foreach ( var primitive in file.Document.Meshes[node.Mesh.Value].Primitives )
+			var mesh = file.Document.Meshes[node.Mesh.Value];
+			var purpose = PurposeOf( node.Name, mesh.Name );
+
+			foreach ( var primitive in mesh.Primitives )
 			{
-				var material = MaterialOf( file, path, primitive.Material, materials );
-				builder.AddMesh( BuildMesh( file, primitive, world, material ) );
+				switch ( purpose )
+				{
+					case Purpose.CollisionHull:
+						builder.AddCollisionHull( ReadPositions( file, primitive, world ) );
+						break;
+
+					case Purpose.CollisionMesh:
+						var positions = ReadPositions( file, primitive, world );
+						builder.AddCollisionMesh( positions, [.. ReadIndices( file, primitive, positions.Count )] );
+						break;
+
+					default:
+						var material = MaterialOf( file, path, primitive.Material, materials );
+						builder.AddMesh( BuildMesh( file, primitive, world, material ) );
+						break;
+				}
 			}
 		}
 
@@ -114,29 +132,55 @@ internal static class GltfModels
 	}
 
 	/// <summary>
-	/// The nodes with a mesh in the scene the asset shows, each with its transform into the model's space.
+	/// What a node's mesh is for. glTF has no collision of its own, so it's named: a node or mesh whose name ends in
+	/// <c>_collision</c> is convex hulls (one per primitive), in <c>_collision_mesh</c> a triangle mesh (static only).
+	/// Neither is drawn.
 	/// </summary>
-	static List<(GltfNode Node, Matrix4x4 World)> MeshNodes( GltfDocument document )
+	enum Purpose { Draw, CollisionHull, CollisionMesh }
+
+	static Purpose PurposeOf( params string[] names )
+	{
+		foreach ( var name in names )
+		{
+			if ( name is null ) continue;
+			if ( name.EndsWith( "_collision", StringComparison.OrdinalIgnoreCase ) ) return Purpose.CollisionHull;
+			if ( name.EndsWith( "_collision_mesh", StringComparison.OrdinalIgnoreCase ) ) return Purpose.CollisionMesh;
+		}
+
+		return Purpose.Draw;
+	}
+
+	/// <summary>
+	/// The nodes with a mesh in the scene the asset shows, in the file's order (depth first), each with its transform into
+	/// the model's space.
+	/// </summary>
+	internal static List<(GltfNode Node, Matrix4x4 World)> MeshNodes( GltfDocument document )
 	{
 		var found = new List<(GltfNode, Matrix4x4)>();
 		var pending = new Stack<(int Node, Matrix4x4 Parent)>();
+		var visited = new HashSet<int>();
 
-		foreach ( var root in SceneRoots( document ) )
+		// Pushed last to first, so they're taken first to last
+		var roots = SceneRoots( document ).ToList();
+		for ( var i = roots.Count - 1; i >= 0; i-- )
 		{
-			pending.Push( (root, Matrix4x4.Identity) );
+			pending.Push( (roots[i], Matrix4x4.Identity) );
 		}
 
 		while ( pending.TryPop( out var next ) )
 		{
+			if ( !visited.Add( next.Node ) )
+				throw new InvalidDataException( $"glTF node {next.Node} has more than one parent" );
+
 			var node = document.Nodes[next.Node];
 
 			// Row vectors: a node's transform comes first, then its parent's
 			var world = LocalMatrix( node ) * next.Parent;
 			if ( node.Mesh is not null ) found.Add( (node, world) );
 
-			foreach ( var child in node.Children )
+			for ( var i = node.Children.Count - 1; i >= 0; i-- )
 			{
-				pending.Push( (child, world) );
+				pending.Push( (node.Children[i], world) );
 			}
 		}
 
@@ -234,17 +278,43 @@ internal static class GltfModels
 		return Material.Load( path );
 	}
 
-	static Mesh BuildMesh( GltfFile file, GltfPrimitive primitive, Matrix4x4 world, Material material )
+	/// <summary>
+	/// A primitive's positions in the model's space, in the game's axes and units.
+	/// </summary>
+	static List<Vector3> ReadPositions( GltfFile file, GltfPrimitive primitive, Matrix4x4 world )
+	{
+		if ( !primitive.Attributes.TryGetValue( "POSITION", out var accessor ) )
+			throw new InvalidDataException( "glTF primitive has no POSITION" );
+
+		var values = file.ReadFloats( accessor, out _ );
+		var positions = new List<Vector3>( values.Length / 3 );
+
+		for ( var v = 0; v < values.Length / 3; v++ )
+		{
+			positions.Add( ToGame( NumericsVector3.Transform( Read3( values, v ), world ) ) * UnitsPerMetre );
+		}
+
+		return positions;
+	}
+
+	/// <summary>
+	/// A primitive's triangles, as indices into its vertices: its index accessor, or its vertices in order if it has none.
+	/// </summary>
+	static int[] ReadIndices( GltfFile file, GltfPrimitive primitive, int count )
 	{
 		if ( primitive.Mode != GltfPrimitiveMode.Triangles )
 			throw new NotSupportedException( $"glTF primitive mode {primitive.Mode}: only triangles are supported" );
 
-		if ( !primitive.Attributes.TryGetValue( "POSITION", out var positionAccessor ) )
-			throw new InvalidDataException( "glTF primitive has no POSITION" );
+		if ( primitive.Indices is { } accessor ) return file.ReadIntegers( accessor );
 
-		var positions = file.ReadFloats( positionAccessor, out _ );
-		var count = positions.Length / 3;
-		var indices = primitive.Indices is { } indexAccessor ? file.ReadIntegers( indexAccessor ) : Enumerable.Range( 0, count ).ToArray();
+		return Enumerable.Range( 0, count ).ToArray();
+	}
+
+	static Mesh BuildMesh( GltfFile file, GltfPrimitive primitive, Matrix4x4 world, Material material )
+	{
+		var positions = ReadPositions( file, primitive, world );
+		var count = positions.Count;
+		var indices = ReadIndices( file, primitive, count );
 
 		var normals = ReadAttribute( file, primitive, "NORMAL", out _ );
 		var tangents = ReadAttribute( file, primitive, "TANGENT", out _ );
@@ -259,8 +329,7 @@ internal static class GltfModels
 
 		for ( var v = 0; v < count; v++ )
 		{
-			var position = ToGame( NumericsVector3.Transform( Read3( positions, v ), world ) ) * UnitsPerMetre;
-			var vertex = new Vertex( position ) { Color = Color32.White };
+			var vertex = new Vertex( positions[v] ) { Color = Color32.White };
 
 			if ( normals is not null )
 				vertex.Normal = ToGame( NumericsVector3.Normalize( NumericsVector3.TransformNormal( Read3( normals, v ), normalMatrix ) ) );

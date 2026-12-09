@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -88,6 +89,34 @@ public class GltfTests
 		Assert.AreEqual( Vector3.Up, GltfModels.ToGame( new System.Numerics.Vector3( 0, 1, 0 ) ) );
 		Assert.AreEqual( Vector3.Forward, GltfModels.ToGame( new System.Numerics.Vector3( 0, 0, 1 ) ) );
 		Assert.AreEqual( Vector3.Left, GltfModels.ToGame( new System.Numerics.Vector3( 1, 0, 0 ) ) );
+	}
+
+	/// <summary>Meshes are taken in the file's order, depth first: draw order and collision follow it.</summary>
+	[TestMethod]
+	public void NodesInFileOrder()
+	{
+		var json = """
+			{
+				"asset": { "version": "2.0" },
+				"scenes": [ { "nodes": [ 0, 3 ] } ],
+				"nodes": [
+					{ "name": "a", "mesh": 0, "children": [ 1, 2 ] },
+					{ "name": "b", "mesh": 0 },
+					{ "name": "c", "mesh": 0 },
+					{ "name": "d", "mesh": 0 }
+				],
+				"meshes": [ { "primitives": [] } ]
+			}
+			""";
+
+		var file = GltfFile.Read( Encoding.UTF8.GetBytes( json ), _ => throw new FileNotFoundException() );
+		var names = new List<string>();
+		foreach ( var (node, _) in GltfModels.MeshNodes( file.Document ) )
+		{
+			names.Add( node.Name );
+		}
+
+		CollectionAssert.AreEqual( new[] { "a", "b", "c", "d" }, names );
 	}
 
 	[TestMethod]
