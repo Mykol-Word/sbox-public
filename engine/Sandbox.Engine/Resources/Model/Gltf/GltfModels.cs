@@ -9,7 +9,7 @@ namespace Sandbox;
 /// Models read from glTF files (.glb, .gltf) and built with <see cref="ModelBuilder"/>: no compile, no compiled file.
 /// Each is kept by path and read again once its file changes.
 /// </summary>
-internal static class GltfModels
+internal static partial class GltfModels
 {
 	/// <summary>
 	/// glTF is in metres, s&amp;box in inches.
@@ -52,7 +52,7 @@ internal static class GltfModels
 			var file = GltfFile.Read( fileSystem.ReadAllBytes( path ).ToArray(), relative => fileSystem.ReadAllBytes( Path.Combine( folder, relative ) ).ToArray() );
 			model = Build( file, path );
 		}
-		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException or ArgumentOutOfRangeException )
+		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException or ArgumentOutOfRangeException or IndexOutOfRangeException )
 		{
 			Log.Warning( $"Couldn't load the model {path}: {e.Message}" );
 			return null;
@@ -102,8 +102,16 @@ internal static class GltfModels
 		var builder = Model.Builder.WithName( path ).WithMass( 0 );
 		var materials = new Dictionary<int, Material>();
 
-		foreach ( var (node, world) in MeshNodes( file.Document ) )
+		var nodes = MeshNodes( file.Document );
+		var skin = SkinOf( file.Document, nodes );
+		var boneOfJoint = skin is null ? null : AddBones( builder, file, skin );
+
+		foreach ( var (node, nodeWorld) in nodes )
 		{
+			// A skinned mesh is placed by its joints, not its node
+			var skinned = node.Skin is not null;
+			var world = skinned ? Matrix4x4.Identity : nodeWorld;
+
 			var mesh = file.Document.Meshes[node.Mesh.Value];
 			var purpose = PurposeOf( node.Name, mesh.Name );
 
@@ -122,7 +130,7 @@ internal static class GltfModels
 
 					default:
 						var material = MaterialOf( file, path, primitive.Material, materials );
-						builder.AddMesh( BuildMesh( file, primitive, world, material ) );
+						builder.AddMesh( BuildMesh( file, primitive, world, material, skinned ? boneOfJoint : null ) );
 						break;
 				}
 			}
@@ -310,7 +318,12 @@ internal static class GltfModels
 		return Enumerable.Range( 0, count ).ToArray();
 	}
 
-	static Mesh BuildMesh( GltfFile file, GltfPrimitive primitive, Matrix4x4 world, Material material )
+	/// <param name="file">The asset.</param>
+	/// <param name="primitive">The primitive to build.</param>
+	/// <param name="world">Its transform into the model's space.</param>
+	/// <param name="material">What it draws with.</param>
+	/// <param name="boneOfJoint">For a skinned primitive, the bone of each of its skin's joints; null if it isn't.</param>
+	static Mesh BuildMesh( GltfFile file, GltfPrimitive primitive, Matrix4x4 world, Material material, int[] boneOfJoint )
 	{
 		var positions = ReadPositions( file, primitive, world );
 		var count = positions.Count;
@@ -350,7 +363,8 @@ internal static class GltfModels
 		if ( tangents is null ) ComputeTangents( vertices );
 
 		var mesh = new Mesh( material );
-		mesh.CreateVertexBuffer<Vertex>( vertices.Length, vertices );
+		if ( boneOfJoint is null ) mesh.CreateVertexBuffer<Vertex>( vertices.Length, vertices );
+		else mesh.CreateVertexBuffer<SkinnedVertex>( vertices.Length, Skin( file, primitive, vertices, boneOfJoint ) );
 		mesh.CreateIndexBuffer( indices.Length, indices );
 		mesh.Bounds = BBox.FromPoints( vertices.Select( x => x.Position ) );
 		return mesh;

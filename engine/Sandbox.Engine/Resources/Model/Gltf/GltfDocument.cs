@@ -18,6 +18,7 @@ internal sealed class GltfDocument
 	public List<GltfScene> Scenes { get; set; } = [];
 	public List<GltfNode> Nodes { get; set; } = [];
 	public List<GltfMesh> Meshes { get; set; } = [];
+	public List<GltfSkin> Skins { get; set; } = [];
 	public List<GltfAccessor> Accessors { get; set; } = [];
 	public List<GltfBufferView> BufferViews { get; set; } = [];
 	public List<GltfBuffer> Buffers { get; set; } = [];
@@ -49,11 +50,28 @@ internal sealed class GltfNode
 {
 	public string Name { get; set; }
 	public int? Mesh { get; set; }
+
+	/// <summary>
+	/// The skin that moves its mesh's vertices, if they're skinned.
+	/// </summary>
+	public int? Skin { get; set; }
+
 	public List<int> Children { get; set; } = [];
 	public float[] Matrix { get; set; }
 	public float[] Translation { get; set; }
 	public float[] Rotation { get; set; }
 	public float[] Scale { get; set; }
+}
+
+/// <summary>
+/// The joints (nodes) that move skinned vertices, and for each an inverse bind matrix (an accessor of column-major MAT4s,
+/// identity when there's none): from the model's space into the joint's at the bind pose.
+/// </summary>
+internal sealed class GltfSkin
+{
+	public string Name { get; set; }
+	public List<int> Joints { get; set; } = [];
+	public int? InverseBindMatrices { get; set; }
 }
 
 internal sealed class GltfMesh
