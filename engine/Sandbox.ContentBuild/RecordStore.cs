@@ -70,6 +70,12 @@ public sealed class AssetRecord
 
 	[System.Text.Json.Serialization.JsonIgnore( Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault )]
 	public uint Fingerprint { get; set; }
+
+	/// <summary>
+	/// What the compile wrote for tools to read about the asset, by name. Null if it wrote none.
+	/// </summary>
+	[JsonIgnore( Condition = JsonIgnoreCondition.WhenWritingNull )]
+	public Dictionary<string, string> EditInfo { get; set; }
 }
 
 public sealed record FileStamp( long Size, long Time, string Hash );
@@ -106,7 +112,7 @@ sealed class RecordStore
 	bool indexDirty;
 
 	const uint IndexMagic = 0x52454353; // "SCER"
-	const int IndexVersion = 1;
+	const int IndexVersion = 2;
 	static readonly long RacyWindowTicks = TimeSpan.FromSeconds( 2 ).Ticks;
 
 	sealed record IndexEntry( long Size, long Time, AssetRecord Record );
@@ -535,6 +541,13 @@ sealed class RecordStore
 			if ( prereq.Output is not null ) w.Write( prereq.Output );
 			w.Write( prereq.OrderOnly );
 		}
+
+		w.Write( r.EditInfo?.Count ?? -1 );
+		foreach ( var (name, value) in r.EditInfo ?? [] )
+		{
+			w.Write( name );
+			w.Write( value );
+		}
 	}
 
 	static AssetRecord ReadRecordBinary( BinaryReader r )
@@ -587,6 +600,12 @@ sealed class RecordStore
 			var orderOnly = r.ReadBoolean();
 			record.Prerequisites.Add( new RecordedPrerequisite( file, hash, output, orderOnly ) );
 		}
+
+		var editInfo = r.ReadInt32();
+		if ( editInfo < -1 ) throw new InvalidDataException();
+		if ( editInfo >= 0 ) record.EditInfo = new( StringComparer.OrdinalIgnoreCase );
+		for ( var i = 0; i < editInfo; i++ )
+			record.EditInfo[r.ReadString()] = r.ReadString();
 
 		return record;
 	}

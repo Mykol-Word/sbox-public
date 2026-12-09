@@ -82,6 +82,7 @@ public sealed record CompileJob( ContentRoot Root, IReadOnlyList<(string Mod, st
 /// <param name="Covered">Files a special dependency stands for (<see cref="BuildReportParser.SpecialPath"/>), which the compile read
 /// through it rather than as inputs: the record checks them by its fingerprint, though a change to one while compiling still
 /// counts. Another read of the same file is an input of its own, checked by its bytes.</param>
+/// <param name="EditInfo">What the compile wrote for tools to read about the asset (a material's vertex signature), by name.</param>
 public sealed record CompileResult(
 	bool Success,
 	string Log,
@@ -91,7 +92,8 @@ public sealed record CompileResult(
 	IReadOnlyList<string> Arguments,
 	IReadOnlyList<PrerequisiteRead> Prerequisites,
 	IReadOnlyList<ChildSource> Sources = null,
-	IReadOnlyList<string> Covered = null );
+	IReadOnlyList<string> Covered = null,
+	IReadOnlyDictionary<string, string> EditInfo = null );
 
 /// <param name="Path">Absolute path, as the compiler resolved it.</param>
 /// <param name="Exists">False for an optional input that wasn't there; it matters if it appears.</param>
@@ -181,6 +183,9 @@ public static class BuildReportParser
 	/// <summary>A line of <see cref="SpecialPath"/>: a declared child as a report's <c>source</c> line.</summary>
 	public static string SourceLine( ChildSource child ) => $"source\t{child.Source}\t{child.Fingerprint:x8}\t{Convert.ToHexString( child.Bytes )}";
 
+	/// <summary>A line of <see cref="SpecialPath"/>: edit info the compile wrote, its value escaped.</summary>
+	public static string EditLine( string name, string value ) => $"edit\t{name}\t{Uri.EscapeDataString( value )}";
+
 	/// <summary>
 	/// A result with the special dependencies of <see cref="SpecialPath"/>'s lines, and the files they stand for as
 	/// <see cref="CompileResult.Covered"/>, and the children declared there, each a read of the built one as a native
@@ -192,9 +197,16 @@ public static class BuildReportParser
 		var covered = new List<string>( result.Covered ?? [] );
 		var sources = new List<ChildSource>( result.Sources ?? [] );
 		var prerequisites = new List<PrerequisiteRead>( result.Prerequisites );
+		var editInfo = new Dictionary<string, string>( result.EditInfo ?? new Dictionary<string, string>() );
 		foreach ( var line in lines.Select( x => x.TrimEnd( '\r', '\0' ) ).Where( x => x.Length > 0 ) )
 		{
 			var f = line.Split( '\t' );
+			if ( f is ["edit", _, _] )
+			{
+				editInfo[f[1]] = Uri.UnescapeDataString( f[2] );
+				continue;
+			}
+
 			if ( f is ["source", _, _, _] && uint.TryParse( f[2], System.Globalization.NumberStyles.HexNumber, null, out var declared ) )
 			{
 				var source = Path.GetFullPath( f[1] );
@@ -210,7 +222,7 @@ public static class BuildReportParser
 			covered.Add( Path.GetFullPath( f[5] ) );
 		}
 
-		return result with { Special = special, Covered = covered, Sources = sources, Prerequisites = prerequisites };
+		return result with { Special = special, Covered = covered, Sources = sources, Prerequisites = prerequisites, EditInfo = editInfo.Count > 0 ? editInfo : null };
 	}
 
 	static bool Add<T>( List<T> list, T item )

@@ -1626,6 +1626,16 @@ public class ContentBuilderTests
 		CollectionAssert.AreEqual( new[] { new PrerequisiteRead( source, null ) }, result.Prerequisites.ToArray() );
 	}
 
+	/// <summary>Edit info beside a report reaches the result whole, tabs and line breaks in its value too.</summary>
+	[TestMethod]
+	public void EditInfoBesideAReportRead()
+	{
+		var parsed = BuildReportParser.Parse( ["buildreport\t1", "result\t1"], true, "" );
+		var result = BuildReportParser.WithSpecial( parsed, [BuildReportParser.EditLine( "VSInputSignature", "a\tb\nc %" )] );
+		Assert.IsTrue( result.Success );
+		Assert.AreEqual( "a\tb\nc %", result.EditInfo["VSInputSignature"] );
+	}
+
 	[TestMethod]
 	public void SharedOutputMustMatch()
 	{

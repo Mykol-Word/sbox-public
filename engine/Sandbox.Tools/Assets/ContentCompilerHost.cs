@@ -464,6 +464,13 @@ internal static class ContentCompilerHost
 		=> CurrentJob?.Special.Enqueue( Sandbox.ContentBuild.BuildReportParser.SourceLine( new Sandbox.ContentBuild.ChildSource( System.IO.Path.GetFullPath( path ), (uint)System.IO.Hashing.XxHash3.HashToUInt64( bytes ), bytes ) ) );
 
 	/// <summary>
+	/// Edit info a managed compile of the build job this thread compiles for wrote, which its record keeps (written beside
+	/// the job's report, <see cref="Sandbox.ContentBuild.BuildReportParser.SpecialPath"/>). Nothing outside a build job.
+	/// </summary>
+	internal static void AddEditData( string name, string value )
+		=> CurrentJob?.Special.Enqueue( Sandbox.ContentBuild.BuildReportParser.EditLine( name, value ) );
+
+	/// <summary>
 	/// The jobs running, by name (their staging).
 	/// </summary>
 	static readonly ConcurrentDictionary<string, BuildJob> jobs = new();

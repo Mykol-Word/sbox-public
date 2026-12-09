@@ -88,6 +88,7 @@ unsafe class ResourceCompileContextImp : ResourceCompileContext, IDisposable
 	internal override void AddEditData( string name, string value )
 	{
 		_context.AddEditData_Str( name, value );
+		ContentCompilerHost.AddEditData( name, value );
 	}
 
 	internal override void Fail( string error )

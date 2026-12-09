@@ -1063,6 +1063,7 @@ public static class ContentBuilder
 			Prerequisites = prerequisites,
 			Input = node.Root.Declared.GetValueOrDefault( node.Source )?.Bytes,
 			Fingerprint = node.Root.Declared.GetValueOrDefault( node.Source )?.Fingerprint ?? 0,
+			EditInfo = result.EditInfo is null ? null : new( result.EditInfo, StringComparer.OrdinalIgnoreCase ),
 		};
 
 		/// <summary>
