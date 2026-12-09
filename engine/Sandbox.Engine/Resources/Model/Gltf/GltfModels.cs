@@ -38,6 +38,7 @@ internal static class GltfModels
 	{
 		ThreadSafe.AssertIsMainThread();
 
+		path = Resource.FixPath( path );
 		if ( !fileSystem.FileExists( path ) ) return null;
 
 		var size = fileSystem.FileSize( path );
@@ -59,6 +60,40 @@ internal static class GltfModels
 
 		loaded[path] = new Loaded( size, time, model );
 		return model;
+	}
+
+	/// <summary>
+	/// After a file changes: if it's a glTF file whose model is loaded, reads it again and gives the components using
+	/// the old model the new one.
+	/// </summary>
+	public static void Hotload( BaseFileSystem fileSystem, string path )
+	{
+		if ( !IsGltf( path ) ) return;
+
+		path = Resource.FixPath( path );
+		if ( !loaded.TryGetValue( path, out var old ) ) return;
+
+		var model = Load( path, fileSystem );
+		if ( model is null || model == old.Model ) return;
+
+		Replace( old.Model, model );
+	}
+
+	/// <summary>
+	/// A built model isn't changed after, so a new one takes the old one's place, in every scene the editor's included.
+	/// </summary>
+	static void Replace( Model old, Model model )
+	{
+		foreach ( var scene in Scene.AllLive )
+		{
+			using var scope = scene.Push();
+
+			var components = scene.Components.GetAll<IHasModel>( FindMode.EverythingInSelfAndDescendants ).ToArray();
+			foreach ( var component in components )
+			{
+				if ( component.Model == old ) component.Model = model;
+			}
+		}
 	}
 
 	static Model Build( GltfFile file, string path )

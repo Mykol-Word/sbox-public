@@ -186,7 +186,7 @@ internal interface IHasModel
 	/// <summary>
 	/// The <see cref="Model"/> associated with this object.
 	/// </summary>
-	Model Model { get; }
+	Model Model { get; set; }
 
 	/// <summary>
 	/// Called by the engine when the associated <see cref="Model"/> is reloaded.

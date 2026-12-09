@@ -439,6 +439,7 @@ internal class GameInstance : IGameInstance
 			foreach ( var file in x.Changes )
 			{
 				Texture.Hotload( FileSystem.Mounted, file );
+				GltfModels.Hotload( FileSystem.Mounted, file );
 			}
 		};
 
