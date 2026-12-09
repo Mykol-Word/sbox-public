@@ -252,7 +252,8 @@ internal static class AssetFacts
 
 	/// <summary>
 	/// A glTF model (.gltf, .glb): the game materials its materials name, which it uses if they're there, and the files
-	/// it reads beside it (buffers, images), which ship with it. Those are relative to it, as its loader reads them.
+	/// it reads beside it (buffers, images) and the compressed textures made from its images, which ship with it. Those
+	/// are relative to it, as its loader reads them.
 	/// </summary>
 	public static FileFacts ReadGltf( string file, string root )
 	{
@@ -278,6 +279,17 @@ internal static class AssetFacts
 		{
 			var path = GltfFilePath( image?.Uri, folder, root );
 			if ( path is not null ) facts.GameFiles.Add( path );
+		}
+
+		// The compressed textures of its base colour images, which the editor makes as it loads the model
+		var relative = file[root.Length..].ToLowerInvariant();
+
+		foreach ( var material in document.Materials ?? [] )
+		{
+			if ( document.Textures is null || document.Images is null ) break;
+			if ( GltfModels.ImageOf( document, material?.PbrMetallicRoughness?.BaseColorTexture ) is not { } image ) continue;
+
+			facts.GameFiles.Add( OpenTextures.CompiledPath( GltfModels.ImagePath( document, relative, image ), TextureKind.Color ) );
 		}
 
 		return facts;

@@ -91,8 +91,8 @@ public class AssetGraphTests
 	}
 
 	/// <summary>
-	/// A glTF's files are beside it, as its loader reads them. Its materials are used if they're there and never missing:
-	/// without one, it draws its own base colour.
+	/// A glTF's files are beside it, as its loader reads them, and its base colour image's compressed texture ships too.
+	/// Its materials are used if they're there and never missing: without one, it draws its own base colour.
 	/// </summary>
 	[TestMethod]
 	public void GltfModelsUseTheirMaterialsAndFiles()
@@ -104,14 +104,15 @@ public class AssetGraphTests
 				"asset": { "version": "2.0" },
 				"buffers": [ { "uri": "crate.bin", "byteLength": 1 }, { "uri": "data:application/octet-stream;base64,AA==", "byteLength": 1 } ],
 				"images": [ { "uri": "../textures/wood%20grain.png" } ],
-				"materials": [ { "name": "wood" }, { "name": "Material.001" } ]
+				"textures": [ { "source": 0 } ],
+				"materials": [ { "name": "wood" }, { "name": "Material.001", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } } ]
 			}
 			""" );
 		project.Build();
 
 		CollectionAssert.AreEqual( new[] { "materials/wood.vmat" }, project.Graph.References( "models/crate.gltf", false ) );
 		CollectionAssert.AreEqual( Array.Empty<string>(), project.Graph.Unrecognized( "models/crate.gltf" ) );
-		CollectionAssert.AreEqual( new[] { "models/crate.bin", "textures/wood grain.png" }, project.Graph.GameFiles( "models/crate.gltf" ) );
+		CollectionAssert.AreEqual( new[] { "models/crate.bin", "textures/wood grain.png", "textures/wood grain.png.bc7.ktx2" }, project.Graph.GameFiles( "models/crate.gltf" ) );
 	}
 
 	[TestMethod]

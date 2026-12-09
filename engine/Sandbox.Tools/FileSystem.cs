@@ -184,5 +184,8 @@ public static class FileSystem
 		Directory.CreateDirectory( transientFolder );
 		Transient = new LocalFileSystem( transientFolder );
 		Mounted.Mount( Transient );
+
+		// Images open-format models draw with are compressed into it
+		OpenTextures.Cache = Transient;
 	}
 }

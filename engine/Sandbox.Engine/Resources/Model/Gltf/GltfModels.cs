@@ -240,7 +240,7 @@ internal static partial class GltfModels
 
 		var gltf = index is { } i ? file.Document.Materials[i] : null;
 		var material = FindMaterial( gltf?.Name );
-		material ??= BaseColourMaterial( file, gltf?.PbrMetallicRoughness, $"{path}#{key}" );
+		material ??= BaseColourMaterial( file, gltf?.PbrMetallicRoughness, path, $"{path}#{key}" );
 		material ??= Material.Load( DefaultMaterial );
 
 		materials[key] = material;
@@ -250,11 +250,11 @@ internal static partial class GltfModels
 	/// <summary>
 	/// A copy of the default material drawing a base colour texture and factor, or null if there's neither.
 	/// </summary>
-	static Material BaseColourMaterial( GltfFile file, GltfPbrMetallicRoughness pbr, string name )
+	static Material BaseColourMaterial( GltfFile file, GltfPbrMetallicRoughness pbr, string path, string name )
 	{
 		if ( pbr is null ) return null;
 
-		var texture = ReadTexture( file, pbr.BaseColorTexture, name );
+		var texture = ReadTexture( file, pbr.BaseColorTexture, path, TextureKind.Color );
 		var factor = pbr.BaseColorFactor is { Length: 4 } f ? new Color( f[0], f[1], f[2], f[3] ) : Color.White;
 		if ( texture is null && factor == Color.White ) return null;
 
@@ -267,15 +267,62 @@ internal static partial class GltfModels
 	}
 
 	/// <summary>
-	/// The image a texture reference shows, or null if there's none or it can't be decoded.
+	/// The image a texture reference shows, compressed (<see cref="OpenTextures"/>), or null if there's none or it can't be
+	/// decoded.
 	/// </summary>
-	static Texture ReadTexture( GltfFile file, GltfTextureInfo info, string name )
+	static Texture ReadTexture( GltfFile file, GltfTextureInfo info, string path, TextureKind kind )
 	{
-		if ( info is null ) return null;
-		if ( file.Document.Textures[info.Index].Source is not { } image ) return null;
+		if ( ImageOf( file.Document, info ) is not { } image ) return null;
 
-		using var stream = new MemoryStream( file.ReadImage( image ) );
-		return TextureLoader.Image.Load( stream, name );
+		return OpenTextures.Load( FileSystem.Mounted, ImagePath( file.Document, path, image ), file.ReadImage( image ), kind );
+	}
+
+	/// <summary>
+	/// The image a texture reference shows, or null for none, or one the file doesn't have.
+	/// </summary>
+	internal static int? ImageOf( GltfDocument document, GltfTextureInfo info )
+	{
+		if ( info is null || info.Index < 0 || info.Index >= document.Textures.Count ) return null;
+		if ( document.Textures[info.Index]?.Source is not { } image ) return null;
+		if ( image < 0 || image >= document.Images.Count ) return null;
+
+		return image;
+	}
+
+	/// <summary>
+	/// What an image's compressed texture is named after: its file, which the glTF at <paramref name="path"/> names
+	/// relative to itself, or the glTF and the image's index for one inside it.
+	/// </summary>
+	internal static string ImagePath( GltfDocument document, string path, int image )
+	{
+		var uri = document.Images[image].Uri;
+		if ( string.IsNullOrEmpty( uri ) || uri.Contains( ':' ) ) return $"{path}.image{image}";
+
+		var folder = Path.GetDirectoryName( path ) ?? "";
+		return Collapse( $"{folder}/{Uri.UnescapeDataString( uri )}" );
+	}
+
+	/// <summary>
+	/// A relative path with its "." and ".." steps taken, lowercase with forward slashes, as the engine names files.
+	/// </summary>
+	static string Collapse( string path )
+	{
+		var parts = new List<string>();
+
+		foreach ( var part in path.Replace( '\\', '/' ).Split( '/' ) )
+		{
+			if ( part is "" or "." ) continue;
+
+			if ( part == ".." )
+			{
+				if ( parts.Count > 0 ) parts.RemoveAt( parts.Count - 1 );
+				continue;
+			}
+
+			parts.Add( part );
+		}
+
+		return string.Join( '/', parts ).ToLowerInvariant();
 	}
 
 	static Material FindMaterial( string name )
