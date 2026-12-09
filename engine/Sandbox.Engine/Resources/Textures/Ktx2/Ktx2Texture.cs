@@ -74,7 +74,8 @@ internal sealed class Ktx2Texture
 		WriteUInt32( span, 40, (uint)Mips.Count );
 		WriteUInt32( span, 48, (uint)dfdOffset );
 		WriteUInt32( span, 52, (uint)descriptor.Length );
-		WriteUInt32( span, 56, (uint)kvdOffset );
+		// With no key/value data its offset is 0 too
+		WriteUInt32( span, 56, keyValues.Length == 0 ? 0u : (uint)kvdOffset );
 		WriteUInt32( span, 60, (uint)keyValues.Length );
 
 		for ( var mip = 0; mip < Mips.Count; mip++ )

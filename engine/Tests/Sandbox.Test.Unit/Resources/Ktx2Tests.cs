@@ -44,7 +44,8 @@ public class Ktx2Tests
 
 	/// <summary>
 	/// What other KTX2 readers rely on: the level index lists the largest mip first but the data is smallest first, each
-	/// level at a multiple of the block size, and the descriptor is the spec's for BC7 sRGB.
+	/// level at a multiple of the block size, the descriptor is the spec's for BC7 sRGB, and with no key/value data its
+	/// offset is 0 (Khronos' validator, error 3023).
 	/// </summary>
 	[TestMethod]
 	public void LayoutIsTheSpecs()
@@ -71,6 +72,13 @@ public class Ktx2Tests
 		];
 
 		CollectionAssert.AreEqual( descriptor, file.AsSpan( dfdOffset, descriptor.Length ).ToArray() );
+
+		var texture = Bc7Texture();
+		texture.Values.Clear();
+		var bare = texture.Write();
+		Assert.AreEqual( 0, BinaryPrimitives.ReadInt32LittleEndian( bare.AsSpan( 56 ) ) );
+		Assert.AreEqual( 0, BinaryPrimitives.ReadInt32LittleEndian( bare.AsSpan( 60 ) ) );
+		Assert.AreEqual( 3, Ktx2Texture.Read( bare ).Mips.Count );
 	}
 
 	/// <summary>
