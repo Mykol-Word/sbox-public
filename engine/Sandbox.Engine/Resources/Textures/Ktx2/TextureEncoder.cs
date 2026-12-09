@@ -45,18 +45,42 @@ internal static class TextureEncoder
 	/// </summary>
 	public static Ktx2Texture Encode( Color32[] texels, int width, int height, TextureKind kind, Ktx2Format format )
 	{
-		var texture = new Ktx2Texture { Format = format, Width = width, Height = height };
-		var perceptual = kind == TextureKind.Color;
+		return Encode( Mips( texels, width, height, kind ), width, height, format, kind == TextureKind.Color );
+	}
 
-		var mip = texels;
-		while ( true )
+	/// <summary>
+	/// The texels and each mip made from them, down to 1x1.
+	/// </summary>
+	public static List<Color32[]> Mips( Color32[] texels, int width, int height, TextureKind kind )
+	{
+		var mips = new List<Color32[]> { texels };
+
+		while ( width > 1 || height > 1 )
 		{
-			texture.Mips.Add( BlockEncoders.Encode( format, MemoryMarshal.AsBytes( mip.AsSpan() ), width, height, perceptual ) );
-			if ( width == 1 && height == 1 ) break;
-
-			mip = Halve( mip, width, height, kind );
+			mips.Add( Halve( mips[^1], width, height, kind ) );
 			width = Math.Max( width / 2, 1 );
 			height = Math.Max( height / 2, 1 );
+		}
+
+		return mips;
+	}
+
+	/// <summary>
+	/// A mip chain, the first <paramref name="width"/> by <paramref name="height"/>, in a format: blocks, or for RGBA8 the
+	/// texels as they are. Perceptual weighs BC7's error for colour seen in sRGB.
+	/// </summary>
+	public static Ktx2Texture Encode( List<Color32[]> mips, int width, int height, Ktx2Format format, bool perceptual )
+	{
+		var texture = new Ktx2Texture { Format = format, Width = width, Height = height };
+
+		for ( var mip = 0; mip < mips.Count; mip++ )
+		{
+			var texels = MemoryMarshal.AsBytes( mips[mip].AsSpan() );
+			var mipWidth = Math.Max( width >> mip, 1 );
+			var mipHeight = Math.Max( height >> mip, 1 );
+
+			if ( format.IsBlockCompressed() ) texture.Mips.Add( BlockEncoders.Encode( format, texels, mipWidth, mipHeight, perceptual ) );
+			else texture.Mips.Add( texels.ToArray() );
 		}
 
 		return texture;
