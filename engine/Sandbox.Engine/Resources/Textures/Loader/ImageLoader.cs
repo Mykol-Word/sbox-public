@@ -1,4 +1,3 @@
-using NativeEngine;
 using SkiaSharp;
 
 namespace Sandbox.TextureLoader;
@@ -79,50 +78,6 @@ internal static class Image
 		}
 	}
 
-	private static unsafe Texture LoadNativeFile( BaseFileSystem filesystem, string filename )
-	{
-		if ( !filesystem.FileExists( filename ) )
-			return null;
-
-		var bm = FloatBitMap_t.Create();
-
-		try
-		{
-			if ( !bm.LoadFromFile( filename, FBMGammaType_t.FBM_GAMMA_LINEAR ) )
-			{
-				return null;
-			}
-
-			int width = bm.Width();
-			int height = bm.Height();
-			int numMips = (int)Math.Log2( Math.Min( width, height ) ) + 1;
-			var format = ImageFormat.RGBA8888;
-			var dataSize = ImageLoader.GetMemRequired( width, height, 1, 1, format );
-			var data = new byte[dataSize];
-
-			fixed ( byte* pData = data )
-			{
-				uint FLOAT_BITMAP_PREFER_RUNTIME_FRIENDLY_DXT_ENCODER = 1;
-
-				if ( !bm.WriteToBuffer( (IntPtr)pData, data.Length, format, false, false, FLOAT_BITMAP_PREFER_RUNTIME_FRIENDLY_DXT_ENCODER ) )
-				{
-					return default;
-				}
-			}
-
-			var texture = Texture.Create( width, height, format )
-				.WithData( data, dataSize )
-				.WithMips( numMips )
-				.Finish();
-
-			return texture;
-		}
-		finally
-		{
-			bm.Delete();
-		}
-	}
-
 	private static Texture CreateTexture( SKBitmap bitmap )
 	{
 		var format = bitmap.ColorType switch
@@ -160,7 +115,8 @@ internal static class Image
 
 			if ( extension == ".tga" )
 			{
-				tex = LoadNativeFile( filesystem, filename );
+				using var tgaBitmap = Bitmap.CreateFromTgaBytes( filesystem.ReadAllBytes( filename ).ToArray() );
+				tex = tgaBitmap?.ToTexture();
 			}
 			else if ( extension == ".ies" )
 			{
