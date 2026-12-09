@@ -19,6 +19,7 @@ internal sealed class GltfDocument
 	public List<GltfNode> Nodes { get; set; } = [];
 	public List<GltfMesh> Meshes { get; set; } = [];
 	public List<GltfSkin> Skins { get; set; } = [];
+	public List<GltfAnimation> Animations { get; set; } = [];
 	public List<GltfAccessor> Accessors { get; set; } = [];
 	public List<GltfBufferView> BufferViews { get; set; } = [];
 	public List<GltfBuffer> Buffers { get; set; } = [];
@@ -72,6 +73,43 @@ internal sealed class GltfSkin
 	public string Name { get; set; }
 	public List<int> Joints { get; set; } = [];
 	public int? InverseBindMatrices { get; set; }
+}
+
+/// <summary>
+/// Keyframes for nodes: each channel moves one node's translation, rotation or scale by a sampler's keys.
+/// </summary>
+internal sealed class GltfAnimation
+{
+	public string Name { get; set; }
+	public List<GltfChannel> Channels { get; set; } = [];
+	public List<GltfAnimationSampler> Samplers { get; set; } = [];
+}
+
+internal sealed class GltfChannel
+{
+	public int Sampler { get; set; }
+	public GltfChannelTarget Target { get; set; }
+}
+
+internal sealed class GltfChannelTarget
+{
+	public int? Node { get; set; }
+
+	/// <summary>
+	/// translation, rotation, scale or weights (morph targets).
+	/// </summary>
+	public string Path { get; set; }
+}
+
+/// <summary>
+/// Key times in seconds (<see cref="Input"/>) and values (<see cref="Output"/>), and how to go between keys: LINEAR,
+/// STEP, or CUBICSPLINE, where each key is an in tangent, a value and an out tangent.
+/// </summary>
+internal sealed class GltfAnimationSampler
+{
+	public int Input { get; set; }
+	public int Output { get; set; }
+	public string Interpolation { get; set; } = "LINEAR";
 }
 
 internal sealed class GltfMesh

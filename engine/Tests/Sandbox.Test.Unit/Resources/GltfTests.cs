@@ -119,6 +119,31 @@ public class GltfTests
 		CollectionAssert.AreEqual( new[] { "a", "b", "c", "d" }, names );
 	}
 
+	/// <summary>Animation keys: held outside them, and between them linear, step, shortest-arc rotation or cubic spline.</summary>
+	[TestMethod]
+	public void AnimationSampling()
+	{
+		var linear = new GltfModels.Channel( [0, 1], [0, 0, 0, 2, 4, 6], 3, "LINEAR" );
+		CollectionAssert.AreEqual( new float[] { 1, 2, 3 }, GltfModels.Sample( linear, 0.5f ) );
+		CollectionAssert.AreEqual( new float[] { 0, 0, 0 }, GltfModels.Sample( linear, -1 ) );
+		CollectionAssert.AreEqual( new float[] { 2, 4, 6 }, GltfModels.Sample( linear, 2 ) );
+
+		var step = linear with { Interpolation = "STEP" };
+		CollectionAssert.AreEqual( new float[] { 0, 0, 0 }, GltfModels.Sample( step, 0.99f ) );
+
+		// Identity to a quarter turn about Y: halfway is an eighth
+		var half = MathF.Sqrt( 0.5f );
+		var rotation = GltfModels.Sample( new GltfModels.Channel( [0, 1], [0, 0, 0, 1, 0, half, 0, half], 4, "LINEAR" ), 0.5f );
+		Assert.AreEqual( MathF.Sin( MathF.PI / 8 ), rotation[1], 1e-5f );
+		Assert.AreEqual( MathF.Cos( MathF.PI / 8 ), rotation[3], 1e-5f );
+
+		// Keys of in tangent, value, out tangent: from 0 leaving at slope 1 to 0, two seconds apart. Halfway the out
+		// tangent, scaled by the time between keys, gives (s^3 - 2s^2 + s) * 2 = 0.25
+		var cubic = new GltfModels.Channel( [0, 2], [0, 0, 1, 0, 0, 0], 1, "CUBICSPLINE" );
+		Assert.AreEqual( 0.25f, GltfModels.Sample( cubic, 1 )[0], 1e-6f );
+		Assert.AreEqual( 0f, GltfModels.Sample( cubic, 2 )[0] );
+	}
+
 	[TestMethod]
 	public void JsonWithDataUriAndNormalizedColours()
 	{

@@ -104,7 +104,7 @@ internal static partial class GltfModels
 
 		var nodes = MeshNodes( file.Document );
 		var skin = SkinOf( file.Document, nodes );
-		var boneOfJoint = skin is null ? null : AddBones( builder, file, skin );
+		var skeleton = skin is null ? null : AddBones( builder, file, skin );
 
 		foreach ( var (node, nodeWorld) in nodes )
 		{
@@ -130,11 +130,13 @@ internal static partial class GltfModels
 
 					default:
 						var material = MaterialOf( file, path, primitive.Material, materials );
-						builder.AddMesh( BuildMesh( file, primitive, world, material, skinned ? boneOfJoint : null ) );
+						builder.AddMesh( BuildMesh( file, primitive, world, material, skinned ? skeleton.BoneOfJoint : null ) );
 						break;
 				}
 			}
 		}
+
+		if ( skeleton is not null ) AddAnimations( builder, file, skeleton );
 
 		return builder.Create();
 	}

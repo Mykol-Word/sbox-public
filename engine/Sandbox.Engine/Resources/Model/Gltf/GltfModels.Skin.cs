@@ -46,11 +46,16 @@ internal static partial class GltfModels
 	}
 
 	/// <summary>
-	/// A bone for each of the skin's joints, parents before children, at its bind pose. Returns each joint's bone.
-	/// The builder takes a bone's pose in the model's space, not its parent's (a child's position isn't added to its
-	/// parent's in the bind pose).
+	/// The bones made for a skin: each bone's joint (in the order they were added), each joint's bone, and each joint's
+	/// parent joint (-1 for a root).
 	/// </summary>
-	static int[] AddBones( ModelBuilder builder, GltfFile file, GltfSkin skin )
+	sealed record Skeleton( GltfSkin Skin, List<int> JointOfBone, int[] BoneOfJoint, int[] ParentOfJoint );
+
+	/// <summary>
+	/// A bone for each of the skin's joints, parents before children, at its bind pose. The builder takes a bone's pose
+	/// in the model's space, not its parent's (a child's position isn't added to its parent's in the bind pose).
+	/// </summary>
+	static Skeleton AddBones( ModelBuilder builder, GltfFile file, GltfSkin skin )
 	{
 		var binds = BindPoses( file, skin );
 		var names = BoneNames( file.Document, skin.Joints );
@@ -68,7 +73,7 @@ internal static partial class GltfModels
 			builder.AddBone( names[joint], binds[joint].Position, binds[joint].Rotation, parent );
 		}
 
-		return boneOfJoint;
+		return new Skeleton( skin, order, boneOfJoint, parents );
 	}
 
 	/// <summary>
@@ -85,7 +90,10 @@ internal static partial class GltfModels
 			if ( !Matrix4x4.Invert( inverseBind, out var bind ) )
 				throw new InvalidDataException( $"glTF joint {joint}'s inverse bind matrix has no inverse" );
 
-			poses[joint] = ToGame( bind, $"glTF joint {joint}'s bind pose" );
+			if ( !Matrix4x4.Decompose( bind, out var scale, out _, out _ ) || !IsUniform( scale ) )
+				throw new NotSupportedException( $"glTF joint {joint}'s bind pose is scaled unevenly" );
+
+			poses[joint] = ToGame( bind );
 		}
 
 		return poses;
@@ -100,17 +108,20 @@ internal static partial class GltfModels
 		return new Matrix4x4( m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15] );
 	}
 
-	/// <summary>
-	/// A transform in glTF's axes and units as the game's. Bones have no scale: a uniform scale (an exporter's unit
-	/// change on the armature) is left out, which keeps every joint where it is; any other isn't supported.
-	/// </summary>
-	static Transform ToGame( Matrix4x4 matrix, string what )
+	static bool IsUniform( NumericsVector3 scale )
 	{
-		if ( !Matrix4x4.Decompose( matrix, out var scale, out var rotation, out var translation ) )
-			throw new NotSupportedException( $"{what} isn't a scale, rotation and translation" );
+		var tolerance = 1e-3f * MathF.Abs( scale.X );
+		return MathF.Abs( scale.X - scale.Y ) < tolerance && MathF.Abs( scale.X - scale.Z ) < tolerance;
+	}
 
-		var uniform = MathF.Abs( scale.X - scale.Y ) < 1e-3f * scale.X && MathF.Abs( scale.X - scale.Z ) < 1e-3f * scale.X;
-		if ( !uniform ) throw new NotSupportedException( $"{what} is scaled unevenly ({scale})" );
+	/// <summary>
+	/// A node's transform into the model's space in the game's axes and units, without its scale: bones have none. A
+	/// uniform scale (an exporter's unit change on the armature) left out keeps every joint where it is.
+	/// </summary>
+	static Transform ToGame( Matrix4x4 matrix )
+	{
+		if ( !Matrix4x4.Decompose( matrix, out _, out var rotation, out var translation ) )
+			throw new InvalidDataException( "glTF joint transform isn't a scale, rotation and translation" );
 
 		// The axes swap is a rotation, so a quaternion's axis swaps like any vector
 		var axis = ToGame( new NumericsVector3( rotation.X, rotation.Y, rotation.Z ) );
@@ -142,14 +153,7 @@ internal static partial class GltfModels
 	/// </summary>
 	static int[] JointParents( GltfDocument document, List<int> joints )
 	{
-		var parentOfNode = new Dictionary<int, int>();
-		for ( var node = 0; node < document.Nodes.Count; node++ )
-		{
-			foreach ( var child in document.Nodes[node].Children )
-			{
-				parentOfNode[child] = node;
-			}
-		}
+		var parentOfNode = ParentOfNode( document );
 
 		var jointOfNode = new Dictionary<int, int>();
 		for ( var joint = 0; joint < joints.Count; joint++ )
@@ -176,6 +180,21 @@ internal static partial class GltfModels
 		}
 
 		return parents;
+	}
+
+	static Dictionary<int, int> ParentOfNode( GltfDocument document )
+	{
+		var parentOfNode = new Dictionary<int, int>();
+
+		for ( var node = 0; node < document.Nodes.Count; node++ )
+		{
+			foreach ( var child in document.Nodes[node].Children )
+			{
+				parentOfNode[child] = node;
+			}
+		}
+
+		return parentOfNode;
 	}
 
 	/// <summary>
