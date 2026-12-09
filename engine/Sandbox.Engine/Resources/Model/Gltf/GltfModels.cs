@@ -21,7 +21,10 @@ internal static partial class GltfModels
 	/// </summary>
 	const string DefaultMaterial = "materials/default.vmat";
 
-	sealed record Loaded( long Size, DateTime Time, Model Model );
+	/// <summary>
+	/// A model as loaded: its file's size and write time then, and the files beside it that it read (buffers, images).
+	/// </summary>
+	sealed record Loaded( long Size, DateTime Time, Model Model, List<string> Reads );
 
 	static readonly Dictionary<string, Loaded> loaded = new( StringComparer.OrdinalIgnoreCase );
 
@@ -46,10 +49,18 @@ internal static partial class GltfModels
 		if ( loaded.TryGetValue( path, out var known ) && known.Size == size && known.Time == time ) return known.Model;
 
 		Model model;
+		var reads = new List<string>();
 		try
 		{
-			var folder = Path.GetDirectoryName( path );
-			var file = GltfFile.Read( fileSystem.ReadAllBytes( path ).ToArray(), relative => fileSystem.ReadAllBytes( Path.Combine( folder, relative ) ).ToArray() );
+			var folder = Path.GetDirectoryName( path ) ?? "";
+			byte[] ReadBeside( string relative )
+			{
+				var beside = Collapse( $"{folder}/{relative}" );
+				reads.Add( beside );
+				return fileSystem.ReadAllBytes( beside ).ToArray();
+			}
+
+			var file = GltfFile.Read( fileSystem.ReadAllBytes( path ).ToArray(), ReadBeside );
 			model = Build( file, path );
 		}
 		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException or ArgumentOutOfRangeException or IndexOutOfRangeException )
@@ -58,25 +69,49 @@ internal static partial class GltfModels
 			return null;
 		}
 
-		loaded[path] = new Loaded( size, time, model );
+		loaded[path] = new Loaded( size, time, model, reads );
 		return model;
 	}
 
 	/// <summary>
-	/// After a file changes: if it's a glTF file whose model is loaded, reads it again and gives the components using
-	/// the old model the new one.
+	/// After a file changes: the loaded models made from it, a glTF file or a file one read beside it, are read again, and
+	/// the components using an old model are given the new one.
 	/// </summary>
 	public static void Hotload( BaseFileSystem fileSystem, string path )
 	{
-		if ( !IsGltf( path ) ) return;
-
 		path = Resource.FixPath( path );
-		if ( !loaded.TryGetValue( path, out var old ) ) return;
 
-		var model = Load( path, fileSystem );
-		if ( model is null || model == old.Model ) return;
+		foreach ( var gltf in LoadedFrom( path ) )
+		{
+			var old = loaded[gltf];
 
-		Replace( old.Model, model );
+			// A file it read beside it changed: read again though the glTF file is as it was
+			if ( gltf != path ) loaded.Remove( gltf );
+
+			var model = Load( gltf, fileSystem );
+			if ( model is null )
+			{
+				loaded[gltf] = old;
+				continue;
+			}
+
+			if ( model != old.Model ) Replace( old.Model, model );
+		}
+	}
+
+	/// <summary>
+	/// The glTF files whose loaded models were made from a file: itself, or the files they read beside them.
+	/// </summary>
+	static List<string> LoadedFrom( string path )
+	{
+		var models = new List<string>();
+
+		foreach ( var (gltf, known) in loaded )
+		{
+			if ( gltf == path || known.Reads.Contains( path ) ) models.Add( gltf );
+		}
+
+		return models;
 	}
 
 	/// <summary>
