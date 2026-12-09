@@ -72,4 +72,16 @@ public class Ktx2Tests
 
 		CollectionAssert.AreEqual( descriptor, file.AsSpan( dfdOffset, descriptor.Length ).ToArray() );
 	}
+
+	/// <summary>
+	/// Colour mips average light, not sRGB bytes: black and white make 188, not 128. Data averages as stored.
+	/// </summary>
+	[TestMethod]
+	public void ColourMipsAverageInLinearLight()
+	{
+		Color32[] texels = [new( 0, 0, 0 ), new( 255, 255, 255 ), new( 0, 0, 0 ), new( 255, 255, 255 )];
+
+		Assert.AreEqual( 188, TextureEncoder.Halve( texels, 2, 2, TextureKind.Color )[0].r );
+		Assert.AreEqual( 128, TextureEncoder.Halve( texels, 2, 2, TextureKind.Mask )[0].r );
+	}
 }
