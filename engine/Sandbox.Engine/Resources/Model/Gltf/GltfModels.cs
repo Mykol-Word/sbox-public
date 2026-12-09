@@ -265,52 +265,68 @@ internal static partial class GltfModels
 	}
 
 	/// <summary>
-	/// The game's material a glTF material names (a path, or a name under materials/), else the default one with the glTF
-	/// material's base colour.
+	/// The game's material a glTF material names (a path, or a name under materials/), else the glTF material itself
+	/// (<see cref="PbrMaterials"/>). A primitive with no material draws with the default one.
 	/// </summary>
 	static Material MaterialOf( GltfFile file, string path, int? index, Dictionary<int, Material> materials )
 	{
 		var key = index ?? -1;
 		if ( materials.TryGetValue( key, out var known ) ) return known;
 
-		var gltf = index is { } i ? file.Document.Materials[i] : null;
-		var material = FindMaterial( gltf?.Name );
-		material ??= BaseColourMaterial( file, gltf?.PbrMetallicRoughness, path, $"{path}#{key}" );
-		material ??= Material.Load( DefaultMaterial );
+		var material = Material.Load( DefaultMaterial );
+		if ( index is { } i )
+		{
+			material = FindMaterial( file.Document.Materials[i].Name );
+			material ??= PbrMaterials.Create( FileSystem.Mounted, PbrOf( file.Document, path, i, file.ReadImage ) );
+		}
 
 		materials[key] = material;
 		return material;
 	}
 
 	/// <summary>
-	/// A copy of the default material drawing a base colour texture and factor, or null if there's neither.
+	/// A glTF material as a <see cref="PbrMaterial"/>, its images read when they're needed. glTF's defaults where it says
+	/// nothing (white, metallic and rough).
 	/// </summary>
-	static Material BaseColourMaterial( GltfFile file, GltfPbrMetallicRoughness pbr, string path, string name )
+	internal static PbrMaterial PbrOf( GltfDocument document, string path, int index, Func<int, byte[]> readImage )
 	{
-		if ( pbr is null ) return null;
+		var gltf = document.Materials[index];
+		var pbr = gltf.PbrMetallicRoughness;
 
-		var texture = ReadTexture( file, pbr.BaseColorTexture, path, TextureKind.Color );
-		var factor = pbr.BaseColorFactor is { Length: 4 } f ? new Color( f[0], f[1], f[2], f[3] ) : Color.White;
-		if ( texture is null && factor == Color.White ) return null;
+		PbrImage Image( GltfTextureInfo info )
+		{
+			if ( ImageOf( document, info ) is not { } image ) return null;
 
-		var material = Material.Load( DefaultMaterial ).CreateCopy( name );
-		material.Set( "Color", texture ?? Texture.White );
+			return new PbrImage( ImagePath( document, path, image ), () => readImage( image ) );
+		}
 
-		// glTF's factor is linear, the shader's tint sRGB
-		material.Set( "g_vColorTint", factor.ToSrgb() );
-		return material;
+		return new PbrMaterial
+		{
+			Name = $"{path}.material{index}",
+			BaseColor = Image( pbr?.BaseColorTexture ),
+			BaseColorFactor = pbr?.BaseColorFactor is { Length: 4 } c ? new Color( c[0], c[1], c[2], c[3] ) : Color.White,
+			MetallicRoughness = Image( pbr?.MetallicRoughnessTexture ),
+			MetallicFactor = pbr?.MetallicFactor ?? 1,
+			RoughnessFactor = pbr?.RoughnessFactor ?? 1,
+			Normal = Image( gltf.NormalTexture ),
+			NormalScale = gltf.NormalTexture?.Scale ?? 1,
+			Occlusion = Image( gltf.OcclusionTexture ),
+			OcclusionStrength = gltf.OcclusionTexture?.Strength ?? 1,
+			Emissive = Image( gltf.EmissiveTexture ),
+			EmissiveFactor = gltf.EmissiveFactor is { Length: 3 } e ? new Color( e[0], e[1], e[2] ) : Color.Black,
+			EmissiveStrength = gltf.Extensions?.EmissiveStrength?.EmissiveStrength ?? 1,
+			AlphaMode = AlphaModeOf( gltf.AlphaMode ),
+			AlphaCutoff = gltf.AlphaCutoff,
+			DoubleSided = gltf.DoubleSided,
+		};
 	}
 
-	/// <summary>
-	/// The image a texture reference shows, compressed (<see cref="OpenTextures"/>), or null if there's none or it can't be
-	/// decoded.
-	/// </summary>
-	static Texture ReadTexture( GltfFile file, GltfTextureInfo info, string path, TextureKind kind )
+	static PbrAlphaMode AlphaModeOf( string mode ) => mode switch
 	{
-		if ( ImageOf( file.Document, info ) is not { } image ) return null;
-
-		return OpenTextures.Load( FileSystem.Mounted, ImagePath( file.Document, path, image ), file.ReadImage( image ), kind );
-	}
+		"MASK" => PbrAlphaMode.Mask,
+		"BLEND" => PbrAlphaMode.Blend,
+		_ => PbrAlphaMode.Opaque,
+	};
 
 	/// <summary>
 	/// The image a texture reference shows, or null for none, or one the file doesn't have.
@@ -442,10 +458,11 @@ internal static partial class GltfModels
 			if ( normals is not null )
 				vertex.Normal = ToGame( NumericsVector3.Normalize( NumericsVector3.TransformNormal( Read3( normals, v ), normalMatrix ) ) );
 
+			// glTF's bitangent is cross( normal, tangent ) * w, the engine's cross( tangent, normal ) * w (math.slangh)
 			if ( tangents is not null )
 			{
 				var direction = ToGame( NumericsVector3.Normalize( NumericsVector3.TransformNormal( Read3( tangents, v, 4 ), world ) ) );
-				vertex.Tangent = new Vector4( direction, tangents[v * 4 + 3] );
+				vertex.Tangent = new Vector4( direction, -tangents[v * 4 + 3] );
 			}
 
 			if ( uvs is not null ) vertex.TexCoord0 = new Vector4( uvs[v * 2], uvs[v * 2 + 1], 0, 0 );
@@ -455,7 +472,7 @@ internal static partial class GltfModels
 		}
 
 		if ( normals is null ) ComputeNormals( vertices, indices );
-		if ( tangents is null ) ComputeTangents( vertices );
+		if ( tangents is null ) ComputeTangents( vertices, indices );
 
 		var mesh = new Mesh( material );
 		if ( boneOfJoint is null ) mesh.CreateVertexBuffer<Vertex>( vertices.Length, vertices );
@@ -516,15 +533,47 @@ internal static partial class GltfModels
 	}
 
 	/// <summary>
-	/// A tangent at right angles to each normal, for a primitive that has none.
+	/// Tangents for a primitive that has none, from its triangles' texture coordinates: along +u, signed so the engine's
+	/// bitangent points up the texture (toward -v), as glTF's normal maps expect. Where the coordinates don't say, any
+	/// direction at right angles to the normal.
 	/// </summary>
-	static void ComputeTangents( Vertex[] vertices )
+	static void ComputeTangents( Vertex[] vertices, int[] indices )
 	{
+		var alongU = new Vector3[vertices.Length];
+		var alongV = new Vector3[vertices.Length];
+
+		for ( var i = 0; i + 2 < indices.Length; i += 3 )
+		{
+			var (a, b, c) = (indices[i], indices[i + 1], indices[i + 2]);
+			var edge1 = vertices[b].Position - vertices[a].Position;
+			var edge2 = vertices[c].Position - vertices[a].Position;
+			var uv1 = vertices[b].TexCoord0 - vertices[a].TexCoord0;
+			var uv2 = vertices[c].TexCoord0 - vertices[a].TexCoord0;
+
+			var determinant = uv1.x * uv2.y - uv2.x * uv1.y;
+			if ( MathF.Abs( determinant ) < 1e-12f ) continue;
+
+			// How position changes with u and with v across the triangle
+			var u = (edge1 * uv2.y - edge2 * uv1.y) * (1 / determinant);
+			var v = (edge2 * uv1.x - edge1 * uv2.x) * (1 / determinant);
+
+			alongU[a] += u;
+			alongU[b] += u;
+			alongU[c] += u;
+			alongV[a] += v;
+			alongV[b] += v;
+			alongV[c] += v;
+		}
+
 		for ( var v = 0; v < vertices.Length; v++ )
 		{
 			var normal = vertices[v].Normal;
-			var tangent = MathF.Abs( normal.z ) < 0.9f ? Vector3.Cross( Vector3.Up, normal ).Normal : Vector3.Forward;
-			vertices[v].Tangent = new Vector4( tangent, 1 );
+			var tangent = alongU[v] - normal * Vector3.Dot( normal, alongU[v] );
+			if ( tangent.LengthSquared < 1e-12f ) tangent = MathF.Abs( normal.z ) < 0.9f ? Vector3.Cross( Vector3.Up, normal ) : Vector3.Forward;
+			tangent = tangent.Normal;
+
+			var sign = Vector3.Dot( Vector3.Cross( tangent, normal ), -alongV[v] ) < 0 ? -1 : 1;
+			vertices[v].Tangent = new Vector4( tangent, sign );
 		}
 	}
 }

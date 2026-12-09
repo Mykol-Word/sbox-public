@@ -203,6 +203,34 @@ internal sealed class GltfMaterial
 {
 	public string Name { get; set; }
 	public GltfPbrMetallicRoughness PbrMetallicRoughness { get; set; }
+	public GltfTextureInfo NormalTexture { get; set; }
+	public GltfTextureInfo OcclusionTexture { get; set; }
+	public GltfTextureInfo EmissiveTexture { get; set; }
+
+	/// <summary>
+	/// Linear RGB.
+	/// </summary>
+	public float[] EmissiveFactor { get; set; }
+
+	/// <summary>
+	/// OPAQUE, MASK or BLEND.
+	/// </summary>
+	public string AlphaMode { get; set; } = "OPAQUE";
+
+	public float AlphaCutoff { get; set; } = 0.5f;
+	public bool DoubleSided { get; set; }
+	public GltfMaterialExtensions Extensions { get; set; }
+}
+
+internal sealed class GltfMaterialExtensions
+{
+	[System.Text.Json.Serialization.JsonPropertyName( "KHR_materials_emissive_strength" )]
+	public GltfEmissiveStrength EmissiveStrength { get; set; }
+}
+
+internal sealed class GltfEmissiveStrength
+{
+	public float EmissiveStrength { get; set; } = 1;
 }
 
 internal sealed class GltfPbrMetallicRoughness
@@ -213,11 +241,23 @@ internal sealed class GltfPbrMetallicRoughness
 	public float[] BaseColorFactor { get; set; }
 
 	public GltfTextureInfo BaseColorTexture { get; set; }
+	public float MetallicFactor { get; set; } = 1;
+	public float RoughnessFactor { get; set; } = 1;
+
+	/// <summary>
+	/// Roughness in green, metalness in blue.
+	/// </summary>
+	public GltfTextureInfo MetallicRoughnessTexture { get; set; }
 }
 
+/// <summary>
+/// A texture a material uses. Scale is a normal texture's (its X and Y), strength an occlusion texture's.
+/// </summary>
 internal sealed class GltfTextureInfo
 {
 	public int Index { get; set; }
+	public float Scale { get; set; } = 1;
+	public float Strength { get; set; } = 1;
 }
 
 internal sealed class GltfTexture

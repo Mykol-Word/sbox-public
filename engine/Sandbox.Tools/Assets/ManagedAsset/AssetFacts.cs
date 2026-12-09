@@ -281,15 +281,17 @@ internal static class AssetFacts
 			if ( path is not null ) facts.GameFiles.Add( path );
 		}
 
-		// The compressed textures of its base colour images, which the editor makes as it loads the model
+		// The compressed textures made from its materials' images, which the editor makes as it loads the model
 		var relative = file[root.Length..].ToLowerInvariant();
+		var materials = document.Materials ?? [];
 
-		foreach ( var material in document.Materials ?? [] )
+		for ( var index = 0; index < materials.Count; index++ )
 		{
 			if ( document.Textures is null || document.Images is null ) break;
-			if ( GltfModels.ImageOf( document, material?.PbrMetallicRoughness?.BaseColorTexture ) is not { } image ) continue;
+			if ( materials[index] is null ) continue;
 
-			facts.GameFiles.Add( OpenTextures.CompiledPath( GltfModels.ImagePath( document, relative, image ), TextureKind.Color ) );
+			var pbr = GltfModels.PbrOf( document, relative, index, _ => null );
+			facts.GameFiles.AddRange( PbrTextures.CompiledPaths( pbr ) );
 		}
 
 		return facts;
