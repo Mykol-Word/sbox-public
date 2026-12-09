@@ -32,44 +32,7 @@ internal sealed class GltfFile
 	/// <param name="readFile">Reads a file the asset names, by its path relative to the asset.</param>
 	public static GltfFile Read( byte[] data, Func<string, byte[]> readFile )
 	{
-		if ( data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian( data ) == BinaryMagic )
-			return ReadBinary( data, readFile );
-
-		return ReadJson( data, null, readFile );
-	}
-
-	/// <summary>
-	/// A .glb: a header, then chunks, the JSON first and its buffer after.
-	/// </summary>
-	static GltfFile ReadBinary( byte[] data, Func<string, byte[]> readFile )
-	{
-		var version = BinaryPrimitives.ReadUInt32LittleEndian( data.AsSpan( 4 ) );
-		if ( version != 2 ) throw new InvalidDataException( $"glTF binary version {version}: only 2 is supported" );
-
-		byte[] json = null;
-		byte[] binary = null;
-
-		var offset = 12;
-		while ( offset + 8 <= data.Length )
-		{
-			var length = (int)BinaryPrimitives.ReadUInt32LittleEndian( data.AsSpan( offset ) );
-			var type = BinaryPrimitives.ReadUInt32LittleEndian( data.AsSpan( offset + 4 ) );
-			var chunk = data.AsSpan( offset + 8, length ).ToArray();
-
-			if ( type == JsonChunk ) json = chunk;
-			else if ( type == BinaryChunk ) binary = chunk;
-
-			offset += 8 + length;
-		}
-
-		if ( json is null ) throw new InvalidDataException( "glTF binary has no JSON chunk" );
-
-		return ReadJson( json, binary, readFile );
-	}
-
-	static GltfFile ReadJson( byte[] json, byte[] binaryChunk, Func<string, byte[]> readFile )
-	{
-		var document = JsonSerializer.Deserialize<GltfDocument>( json, JsonOptions ) ?? throw new InvalidDataException( "glTF has no JSON document" );
+		var document = ReadDocument( data, out var binaryChunk );
 
 		if ( document.ExtensionsRequired.Count > 0 )
 			throw new NotSupportedException( $"glTF needs extensions this reader doesn't have: {string.Join( ", ", document.ExtensionsRequired )}" );
@@ -84,6 +47,53 @@ internal sealed class GltfFile
 		}
 
 		return new GltfFile( document, buffers, readFile );
+	}
+
+	/// <summary>
+	/// The JSON document alone, without its buffers read: what the asset names.
+	/// </summary>
+	public static GltfDocument ReadDocument( byte[] data ) => ReadDocument( data, out _ );
+
+	static GltfDocument ReadDocument( byte[] data, out byte[] binaryChunk )
+	{
+		var json = data;
+		binaryChunk = null;
+
+		if ( data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian( data ) == BinaryMagic )
+			json = ReadChunks( data, out binaryChunk );
+
+		return JsonSerializer.Deserialize<GltfDocument>( json, JsonOptions ) ?? throw new InvalidDataException( "glTF has no JSON document" );
+	}
+
+	/// <summary>
+	/// A .glb: a header, then chunks, the JSON first and its buffer after. Returns the JSON.
+	/// </summary>
+	static byte[] ReadChunks( byte[] data, out byte[] binary )
+	{
+		if ( data.Length < 12 ) throw new InvalidDataException( "glTF binary header is cut short" );
+
+		var version = BinaryPrimitives.ReadUInt32LittleEndian( data.AsSpan( 4 ) );
+		if ( version != 2 ) throw new InvalidDataException( $"glTF binary version {version}: only 2 is supported" );
+
+		byte[] json = null;
+		binary = null;
+
+		var offset = 12;
+		while ( offset + 8 <= data.Length )
+		{
+			var length = BinaryPrimitives.ReadUInt32LittleEndian( data.AsSpan( offset ) );
+			var type = BinaryPrimitives.ReadUInt32LittleEndian( data.AsSpan( offset + 4 ) );
+			if ( length > data.Length - offset - 8 ) throw new InvalidDataException( "glTF binary chunk runs past the file's end" );
+
+			var chunk = data.AsSpan( offset + 8, (int)length ).ToArray();
+
+			if ( type == JsonChunk ) json = chunk;
+			else if ( type == BinaryChunk ) binary = chunk;
+
+			offset += 8 + (int)length;
+		}
+
+		return json ?? throw new InvalidDataException( "glTF binary has no JSON chunk" );
 	}
 
 	/// <summary>

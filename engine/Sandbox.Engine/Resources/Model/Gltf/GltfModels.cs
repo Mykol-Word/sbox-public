@@ -280,12 +280,23 @@ internal static partial class GltfModels
 
 	static Material FindMaterial( string name )
 	{
-		if ( string.IsNullOrWhiteSpace( name ) ) return null;
-
-		var path = name.EndsWith( ".vmat", StringComparison.OrdinalIgnoreCase ) ? name : $"materials/{name}.vmat";
+		var path = MaterialPath( name );
+		if ( path is null ) return null;
 		if ( !FileSystem.Mounted.FileExists( path ) && !FileSystem.Mounted.FileExists( path + "_c" ) ) return null;
 
 		return Material.Load( path );
+	}
+
+	/// <summary>
+	/// The game material a glTF material's name names, used if it's there: a path, or a name under materials/. Null if it
+	/// has no name.
+	/// </summary>
+	internal static string MaterialPath( string name )
+	{
+		if ( string.IsNullOrWhiteSpace( name ) ) return null;
+		if ( name.EndsWith( ".vmat", StringComparison.OrdinalIgnoreCase ) ) return name;
+
+		return $"materials/{name}.vmat";
 	}
 
 	/// <summary>

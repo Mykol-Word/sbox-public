@@ -36,6 +36,11 @@ internal sealed class FileFacts
 	public List<string> References { get; set; }
 
 	/// <summary>
+	/// Assets the data uses if they're there and does without if not: a glTF material's game material, by its name.
+	/// </summary>
+	public List<string> Optional { get; set; }
+
+	/// <summary>
 	/// The files a compile read, or found missing, as they were then.
 	/// </summary>
 	public List<InputStamp> Inputs { get; set; }
@@ -46,7 +51,7 @@ internal sealed class FileFacts
 	public List<string> Outputs { get; set; }
 
 	/// <summary>
-	/// Data files loaded by path that aren't assets, such as navdata.
+	/// Files loaded by path as they are, not compiled: navdata, a glTF's buffers and images.
 	/// </summary>
 	public List<string> GameFiles { get; set; }
 
@@ -121,6 +126,18 @@ internal static class AssetFacts
 		if ( colon <= 1 ) return key;
 
 		return key[(colon + 1)..];
+	}
+
+	/// <summary>
+	/// An asset's source: a glTF model's (<see cref="ReadGltf"/>), else a resource's JSON (<see cref="ReadJson"/>).
+	/// </summary>
+	/// <param name="file">The source file.</param>
+	/// <param name="root">The content root it's in.</param>
+	public static FileFacts ReadSource( string file, string root )
+	{
+		if ( GltfModels.IsGltf( file ) ) return ReadGltf( file, root );
+
+		return ReadJson( file );
 	}
 
 	/// <summary>
@@ -231,6 +248,52 @@ internal static class AssetFacts
 		}
 
 		return text.AsSpan().IndexOfAny( '\n', '\r' ) < 0;
+	}
+
+	/// <summary>
+	/// A glTF model (.gltf, .glb): the game materials its materials name, which it uses if they're there, and the files
+	/// it reads beside it (buffers, images), which ship with it. Those are relative to it, as its loader reads them.
+	/// </summary>
+	public static FileFacts ReadGltf( string file, string root )
+	{
+		var document = GltfFile.ReadDocument( File.ReadAllBytes( file ) );
+		var facts = new FileFacts { References = [], Optional = [], GameFiles = [] };
+
+		// A file that isn't well formed can have nulls for its lists and their items
+		foreach ( var material in document.Materials ?? [] )
+		{
+			var path = GltfModels.MaterialPath( material?.Name );
+			if ( path is not null ) facts.Optional.Add( path );
+		}
+
+		var folder = Path.GetDirectoryName( file );
+
+		foreach ( var buffer in document.Buffers ?? [] )
+		{
+			var path = GltfFilePath( buffer?.Uri, folder, root );
+			if ( path is not null ) facts.GameFiles.Add( path );
+		}
+
+		foreach ( var image in document.Images ?? [] )
+		{
+			var path = GltfFilePath( image?.Uri, folder, root );
+			if ( path is not null ) facts.GameFiles.Add( path );
+		}
+
+		return facts;
+	}
+
+	/// <summary>
+	/// A file a glTF names by URI, relative to the root: null for none, a data URI or another scheme's, or one outside the root.
+	/// </summary>
+	static string GltfFilePath( string uri, string folder, string root )
+	{
+		if ( string.IsNullOrEmpty( uri ) || uri.Contains( ':' ) ) return null;
+
+		var full = Path.GetFullPath( Path.Combine( folder, Uri.UnescapeDataString( uri ) ) ).Replace( '\\', '/' );
+		if ( !full.StartsWith( root, StringComparison.OrdinalIgnoreCase ) ) return null;
+
+		return full[root.Length..];
 	}
 
 	/// <summary>

@@ -20,6 +20,7 @@ public class AssetGraphTests
 		["anim"] = "anim",
 		["skel"] = "skel",
 		["prefab"] = "prefab",
+		["gltf"] = "gltf",
 	};
 
 	sealed class Project : IDisposable
@@ -87,6 +88,30 @@ public class AssetGraphTests
 		CollectionAssert.AreEqual( new[] { "models/gone.vmdl" }, project.Graph.Unrecognized( "things/a.prefab" ) );
 		CollectionAssert.AreEqual( new[] { "maps/a.navdata" }, project.Graph.GameFiles( "things/a.prefab" ) );
 		CollectionAssert.AreEqual( new[] { "things/a.prefab" }, project.Graph.Dependants( "models/box.vmdl", false ) );
+	}
+
+	/// <summary>
+	/// A glTF's files are beside it, as its loader reads them. Its materials are used if they're there and never missing:
+	/// without one, it draws its own base colour.
+	/// </summary>
+	[TestMethod]
+	public void GltfModelsUseTheirMaterialsAndFiles()
+	{
+		using var project = new Project();
+		project.Write( "materials/wood.vmat" );
+		project.Write( "models/crate.gltf", """
+			{
+				"asset": { "version": "2.0" },
+				"buffers": [ { "uri": "crate.bin", "byteLength": 1 }, { "uri": "data:application/octet-stream;base64,AA==", "byteLength": 1 } ],
+				"images": [ { "uri": "../textures/wood%20grain.png" } ],
+				"materials": [ { "name": "wood" }, { "name": "Material.001" } ]
+			}
+			""" );
+		project.Build();
+
+		CollectionAssert.AreEqual( new[] { "materials/wood.vmat" }, project.Graph.References( "models/crate.gltf", false ) );
+		CollectionAssert.AreEqual( Array.Empty<string>(), project.Graph.Unrecognized( "models/crate.gltf" ) );
+		CollectionAssert.AreEqual( new[] { "models/crate.bin", "textures/wood grain.png" }, project.Graph.GameFiles( "models/crate.gltf" ) );
 	}
 
 	[TestMethod]

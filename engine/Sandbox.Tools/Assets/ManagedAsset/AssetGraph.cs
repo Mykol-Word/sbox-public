@@ -5,9 +5,10 @@ using System.IO;
 namespace Editor;
 
 /// <summary>
-/// How assets depend on each other, from open data: content build records (what a compile read and wrote) and the JSON
-/// sources of resources (the paths they name). Edges are held by asset path and resolved through the
-/// <see cref="AssetIndex"/> when asked, so an asset that turns up later is found by whatever already named it.
+/// How assets depend on each other, from open data: content build records (what a compile read and wrote), the JSON
+/// sources of resources (the paths they name) and glTF models (the materials and files they use). Edges are held by
+/// asset path and resolved through the <see cref="AssetIndex"/> when asked, so an asset that turns up later is found by
+/// whatever already named it.
 /// </summary>
 internal sealed class AssetGraph
 {
@@ -128,7 +129,7 @@ internal sealed class AssetGraph
 		{
 			if ( asset.Source is null ) return;
 
-			var facts = cache.Get( asset.Source, asset.SourceStamp, AssetFacts.ReadJson );
+			var facts = cache.Get( asset.Source, asset.SourceStamp, x => AssetFacts.ReadSource( x, asset.Root ) );
 			if ( facts.References is null ) return;
 
 			sources[asset.Path] = facts;
@@ -174,8 +175,8 @@ internal sealed class AssetGraph
 	}
 
 	/// <summary>
-	/// The assets an asset uses: what its data names (but images, which only its compile reads), what its compile made
-	/// besides its own compiled file, and the compiled assets its compile read.
+	/// The assets an asset uses: what its data names (but images, which only its compile reads) and what it uses if it's
+	/// there, what its compile made besides its own compiled file, and the compiled assets its compile read.
 	/// </summary>
 	public List<string> References( string path, bool deep ) => Collect( path, deep, Uses );
 
@@ -298,8 +299,8 @@ internal sealed class AssetGraph
 	}
 
 	/// <summary>
-	/// Files a JSON resource loads by path, which ship with it: the data files it names, and the resources its compile
-	/// generated for the ones embedded in it, as compiled paths.
+	/// Files a resource loads by path, which ship with it: the data files it names (a glTF's buffers and images), and the
+	/// resources its compile generated for the ones embedded in it, as compiled paths.
 	/// </summary>
 	public List<string> GameFiles( string path )
 	{
@@ -329,6 +330,13 @@ internal sealed class AssetGraph
 			if ( used is null || IsImage( used ) ) continue;
 
 			uses.Add( used );
+		}
+
+		// Never missing, so never unrecognized: what's not there it does without
+		foreach ( var name in sources.GetValueOrDefault( path )?.Optional ?? [] )
+		{
+			var used = index.PathOf( name );
+			if ( used is not null ) uses.Add( used );
 		}
 
 		foreach ( var child in Children( path ) )

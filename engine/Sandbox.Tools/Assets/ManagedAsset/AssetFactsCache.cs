@@ -77,7 +77,7 @@ internal sealed class AssetFactsCache
 		{
 			facts = read( path );
 		}
-		catch ( JsonException )
+		catch ( Exception e ) when ( e is JsonException or InvalidDataException )
 		{
 			facts = FileFacts.None;
 		}
