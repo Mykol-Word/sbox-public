@@ -38,6 +38,10 @@ internal class NativeAsset : Asset
 			meta.Set( "guid", Guid );
 		}
 
+		// With the managed asset system on, this is kept for what only native code can do: the rest is the managed asset's
+		if ( AssetSystem.IsManaged )
+			return;
+
 		if ( AssetSystem.CloudDirectory is not null )
 		{
 			Package = AssetSystem.CloudDirectory.FindPackage( AbsolutePath, RelativePath );
@@ -122,6 +126,19 @@ internal class NativeAsset : Asset
 			return;
 		}
 
+		if ( nativeEditor == null && IAssetEditor.OpenInEditor( this, out _ ) )
+		{
+			return;
+		}
+
+		OpenInNativeTool( nativeEditor );
+	}
+
+	/// <summary>
+	/// Opens it in a native tool: the one named, or its type's.
+	/// </summary>
+	internal void OpenInNativeTool( string nativeEditor = null )
+	{
 		if ( nativeEditor != null )
 		{
 			if ( !EngineTools.EnsureAvailable( nativeEditor ) )
@@ -133,10 +150,6 @@ internal class NativeAsset : Asset
 			return;
 		}
 
-		if ( IAssetEditor.OpenInEditor( this, out _ ) )
-		{
-			return;
-		}
 		if ( AssetType == AssetType.Model && !EngineTools.EnsureAvailable( "modeldoc_editor" ) )
 		{
 			return;

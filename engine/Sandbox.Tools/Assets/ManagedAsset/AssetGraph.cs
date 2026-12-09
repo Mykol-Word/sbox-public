@@ -20,7 +20,6 @@ internal sealed class AssetGraph
 	readonly AssetFactsCache cache;
 	readonly IReadOnlyList<(string Root, string Records)> stores;
 	readonly string imageType;
-	readonly Func<string, bool> loadsWhatJsonNames;
 
 	/// <summary>
 	/// Record facts by the path of the asset they're of. Replaced whole when records are read again.
@@ -39,15 +38,12 @@ internal sealed class AssetGraph
 	/// <param name="stores">Each content root that has content build state, with the folder of its records, in root order.</param>
 	/// <param name="imageType">The image type's primary extension. A resource's compile reads the images it names; it
 	/// doesn't load them with it.</param>
-	/// <param name="loadsWhatJsonNames">Whether an asset of a type loads what its JSON source names, by the type's primary
-	/// extension: false where its compiler makes something else of the JSON.</param>
-	public AssetGraph( AssetIndex index, AssetFactsCache cache, IReadOnlyList<(string Root, string Records)> stores, string imageType, Func<string, bool> loadsWhatJsonNames )
+	public AssetGraph( AssetIndex index, AssetFactsCache cache, IReadOnlyList<(string Root, string Records)> stores, string imageType )
 	{
 		this.index = index;
 		this.cache = cache;
 		this.stores = stores;
 		this.imageType = "." + imageType;
-		this.loadsWhatJsonNames = loadsWhatJsonNames;
 	}
 
 	/// <summary>
@@ -204,6 +200,27 @@ internal sealed class AssetGraph
 	public bool HasRecord( string path ) => records.ContainsKey( path );
 
 	/// <summary>
+	/// Whether the asset's last compile still holds as far as file stamps tell: every file it read, or found missing,
+	/// is as it was. False if no record describes it. A file touched without changing counts as changed until the
+	/// content build checks it again.
+	/// </summary>
+	public bool IsCurrent( string path )
+	{
+		if ( !records.TryGetValue( path, out var record ) ) return false;
+
+		foreach ( var input in record.Inputs ?? [] )
+		{
+			var file = new FileInfo( input.Path );
+			if ( file.Exists != input.Exists ) return false;
+			if ( !file.Exists ) continue;
+
+			if ( file.Length != input.Size || file.LastWriteTimeUtc.Ticks != input.Time ) return false;
+		}
+
+		return true;
+	}
+
+	/// <summary>
 	/// The assets an asset's compile read.
 	/// </summary>
 	public List<string> CompileInputs( string path )
@@ -214,7 +231,7 @@ internal sealed class AssetGraph
 		var record = records.GetValueOrDefault( path );
 		if ( record is null || record.Declared ) return found;
 
-		foreach ( var input in record.Inputs ?? [] )
+		foreach ( var input in FilesRead( record ) )
 		{
 			var asset = index.Find( index.PathOf( input ) );
 			if ( asset is null || asset.Path == path ) continue;
@@ -232,10 +249,10 @@ internal sealed class AssetGraph
 	public List<string> Inputs( string path )
 	{
 		var facts = records.GetValueOrDefault( path );
-		if ( facts?.Inputs is null ) return [];
+		if ( facts is null ) return [];
 
 		var found = new List<string>();
-		foreach ( var input in facts.Inputs )
+		foreach ( var input in FilesRead( facts ) )
 		{
 			if ( SameFile( input, facts.Source ) ) continue;
 
@@ -309,7 +326,7 @@ internal sealed class AssetGraph
 		}
 
 		// An input that's compiled itself (an animation's skeleton) is one it loads; a model's .fbx isn't
-		foreach ( var input in records.GetValueOrDefault( path )?.Inputs ?? [] )
+		foreach ( var input in FilesRead( records.GetValueOrDefault( path ) ) )
 		{
 			var asset = index.Find( index.PathOf( input ) );
 			if ( asset?.Compiled is null ) continue;
@@ -322,7 +339,18 @@ internal sealed class AssetGraph
 	}
 
 	/// <summary>
-	/// What an asset's record names, and its source if its compile loads what that names.
+	/// The files a record's compile read: those it found missing aren't.
+	/// </summary>
+	static IEnumerable<string> FilesRead( FileFacts record )
+	{
+		foreach ( var input in record?.Inputs ?? [] )
+		{
+			if ( input.Exists ) yield return input.Path;
+		}
+	}
+
+	/// <summary>
+	/// What an asset's record and its JSON source name.
 	/// </summary>
 	IEnumerable<string> Named( string path )
 	{
@@ -331,16 +359,11 @@ internal sealed class AssetGraph
 		if ( records.TryGetValue( path, out var record ) )
 			names.AddRange( record.References ?? [] );
 
-		if ( sources.TryGetValue( path, out var source ) && LoadsWhatJsonNames( path ) )
+		if ( sources.TryGetValue( path, out var source ) )
 			names.AddRange( source.References );
 
 		return names;
 	}
-
-	/// <summary>
-	/// An asset path's extension is its type's primary extension.
-	/// </summary>
-	bool LoadsWhatJsonNames( string path ) => loadsWhatJsonNames( Path.GetExtension( path ).TrimStart( '.' ) );
 
 	/// <summary>
 	/// The assets an asset's compile made: its other outputs, and the children it declared for the build to compile on

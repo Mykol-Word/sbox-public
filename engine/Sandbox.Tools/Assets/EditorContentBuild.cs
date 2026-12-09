@@ -2,6 +2,7 @@ using NativeEngine;
 using Sandbox.ContentBuild;
 using Sandbox.Engine;
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -134,7 +135,11 @@ internal static class EditorContentBuild
 	static void Published( IReadOnlyList<string> paths )
 	{
 		publishing = true;
-		try { IAssetSystem.RegisterBuildOutputs( string.Join( "\n", paths ) ); }
+		try
+		{
+			IAssetSystem.RegisterBuildOutputs( string.Join( "\n", paths ) );
+			AssetSystem.BuildOutputsPublished( paths );
+		}
 		finally { publishing = false; }
 	}
 
@@ -204,22 +209,12 @@ internal static class EditorContentBuild
 			// A single asset compiled by the asset system holds the roots' locks, as this build does
 			IAssetSystem.SetContentRootLocks( string.Join( "\n", roots.Select( ContentBuilder.LockFile ) ) );
 
-			var readOnlyMounts = new List<(string Mod, string Path)> { ("cloud", FileSystem.Cloud.GetFullPath( "/" )) };
-			readOnlyMounts.AddRange( roots.Where( x => x.CloudAssetsDirectory is not null )
-				.Select( x => ($"build_cloud_{x.Mod}", x.CloudAssetsDirectory) ) );
-			if ( Sandbox.Application.IsRetail )
-			{
-				readOnlyMounts.AddRange( ContentRoots.Engine( EngineFileSystem.Root.GetFullPath( "/" ) )
-					.Where( x => !roots.Any( r => string.Equals( r.Path, x.Path, StringComparison.OrdinalIgnoreCase ) ) )
-					.Select( x => (x.Mod, x.Path) ) );
-			}
-
 			string lastCompiled = null;
 
 			var request = new BuildRequest
 			{
 				Roots = roots,
-				ReadOnlyMounts = readOnlyMounts,
+				ReadOnlyMounts = ReadOnlyMounts( roots ),
 				PrepareCloudAssets = cloud != builtCloudEpoch ? async token =>
 				{
 					foreach ( var root in cloudRoots ) failedCloudRefreshes.Remove( root.StateDirectory );
@@ -231,7 +226,7 @@ internal static class EditorContentBuild
 
 				// Compiles of engine assets publish generated textures alongside their source. The open project
 				// and its libraries use the project's transient folder.
-				OutputRoots = new Dictionary<string, string> { ["transient"] = Path.Combine( project.GetRootPath(), ".sbox", "transient" ) },
+				OutputRoots = OutputRoots( project ),
 
 				// What each job publishes is known before the next frame runs, so its file events aren't changes
 				Published = Published,
@@ -274,6 +269,8 @@ internal static class EditorContentBuild
 				builtCloudEpoch = cloud;
 			}
 			pruneOrphans |= report.Changed.Count > 0;
+
+			AssetSystem.ContentBuilt();
 		}
 		catch ( Exception e )
 		{
@@ -288,6 +285,136 @@ internal static class EditorContentBuild
 			cancellation = null;
 			IAssetSystem.SuspendOnDemandCompiles( false );
 			building = false;
+		}
+	}
+
+	/// <summary>
+	/// Shipped content compiles read but no build here writes: the cloud caches, and the engine's roots in a retail editor.
+	/// </summary>
+	static List<(string Mod, string Path)> ReadOnlyMounts( List<ContentRoot> roots )
+	{
+		var mounts = new List<(string Mod, string Path)> { ("cloud", FileSystem.Cloud.GetFullPath( "/" )) };
+
+		foreach ( var root in roots )
+		{
+			if ( root.CloudAssetsDirectory is not null ) mounts.Add( ($"build_cloud_{root.Mod}", root.CloudAssetsDirectory) );
+		}
+
+		if ( !Sandbox.Application.IsRetail ) return mounts;
+
+		foreach ( var engine in ContentRoots.Engine( EngineFileSystem.Root.GetFullPath( "/" ) ) )
+		{
+			var built = roots.Any( x => string.Equals( x.Path, engine.Path, StringComparison.OrdinalIgnoreCase ) );
+			if ( !built ) mounts.Add( (engine.Mod, engine.Path) );
+		}
+
+		return mounts;
+	}
+
+	static Dictionary<string, string> OutputRoots( Project project ) => new() { ["transient"] = Path.Combine( project.GetRootPath(), ".sbox", "transient" ) };
+
+	/// <summary>
+	/// Builds one source now, with whatever it reads that isn't current, as the build of every root would. The main
+	/// thread does what the compiles need of it until they're done; a build that's running lets go of the roots first.
+	/// Returns whether the source is current afterwards.
+	/// </summary>
+	internal static bool BuildNow( string source, bool force )
+	{
+		ThreadSafe.AssertIsMainThread();
+
+		if ( project is null ) return false;
+		if ( building && !Yield() ) return false;
+
+		building = true;
+		IAssetSystem.SuspendOnDemandCompiles( true );
+
+		// The build runs off the main thread, which may be inside a synchronization context's work and can't resume it. What
+		// has to happen on the main thread comes back here, and the build waits for it
+		using var mainThreadWork = new BlockingCollection<Action>();
+		void OnMainThread( Action work )
+		{
+			using var done = new ManualResetEventSlim();
+			mainThreadWork.Add( () =>
+			{
+				try { work(); }
+				finally { done.Set(); }
+			} );
+			done.Wait();
+		}
+
+		try
+		{
+			var roots = Roots( project );
+			var request = new BuildRequest
+			{
+				Roots = roots,
+				ReadOnlyMounts = ReadOnlyMounts( roots ),
+				CanPublishCloudAssets = root => !failedCloudRefreshes.Contains( root.StateDirectory ),
+				OutputRoots = OutputRoots( project ),
+				Select = [source],
+				Force = force,
+				Published = paths => OnMainThread( () => Published( paths ) ),
+				MaxJobs = JobLimit( Jobs ),
+				CanStartJob = () => AvailableMemory().Commit > MemoryReserve,
+				LockTimeout = TimeSpan.Zero,
+				CompileProgress = progress => OnMainThread( () => AssetCompiles.Track( progress, roots ) ),
+			};
+
+			var compiler = Compiler( request.Mounts );
+			var build = Task.Run( () => ContentBuilder.BuildAsync( request, compiler ) );
+			while ( !build.IsCompleted )
+			{
+				ContentCompilerHost.Pump( 5 );
+				while ( mainThreadWork.TryTake( out var work ) ) work();
+			}
+
+			var report = build.GetAwaiter().GetResult();
+			if ( report.Error is not null ) Log.Warning( $"{source} wasn't built: {report.Error}" );
+			foreach ( var warning in report.Warnings ) Log.Warning( warning );
+
+			var epoch = IAssetSystem.GetContentChangeEpoch();
+			foreach ( var built in report.Current )
+			{
+				IAssetSystem.SetAssetBuiltAt( built, epoch );
+				current.Add( built );
+			}
+
+			AssetSystem.ContentBuilt();
+			return report.Current.Contains( Path.GetFullPath( source ) );
+		}
+		catch ( Exception e )
+		{
+			Log.Error( e, $"Building {source} failed" );
+			return false;
+		}
+		finally
+		{
+			AssetCompiles.Ended();
+			IAssetSystem.SuspendOnDemandCompiles( false );
+			building = false;
+		}
+	}
+
+	static readonly Dictionary<string, bool> buildable = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>
+	/// Whether the content build compiles sources with this extension (".vmdl"): a type the engine or managed code compiles.
+	/// </summary>
+	internal static bool Builds( string extension )
+	{
+		if ( project is null ) return false;
+
+		lock ( buildable )
+		{
+			if ( buildable.TryGetValue( extension, out var builds ) ) return builds;
+
+			var roots = Roots( project );
+			var mounts = new BuildRequest { Roots = roots, ReadOnlyMounts = ReadOnlyMounts( roots ), OutputRoots = OutputRoots( project ) }.Mounts;
+			var kind = Compiler( mounts ).Classify( extension, out _ );
+
+			builds = kind is AssetKind.Compiled or AssetKind.Described;
+			buildable[extension] = builds;
+			return builds;
 		}
 	}
 
@@ -365,7 +492,7 @@ internal static class EditorContentBuild
 	/// <summary>
 	/// Writable roots in mount order: engine roots in development builds, then libraries and the project.
 	/// </summary>
-	static List<ContentRoot> Roots( Project project ) => ContentRoots.WithProjects(
+	internal static List<ContentRoot> Roots( Project project ) => ContentRoots.WithProjects(
 		Sandbox.Application.IsRetail ? [] : ContentRoots.Engine( EngineFileSystem.Root.GetFullPath( "/" ) ),
 		LibrarySystem.All.Select( x => x.Project ).Append( project ).Where( x => x.HasAssetsPath() )
 			.Select( x => (x.Config.FullIdent, x.GetAssetsPath(), x.GetRootPath()) ) )
@@ -431,6 +558,7 @@ internal static class EditorContentBuild
 	static void CodeChanged()
 	{
 		codeGeneration++;
+		lock ( buildable ) buildable.Clear();
 		if ( incrementalBuild is { IsCompleted: false } ) cancellation?.Cancel();
 	}
 

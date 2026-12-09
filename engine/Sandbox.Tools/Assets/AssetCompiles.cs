@@ -45,6 +45,16 @@ internal static class AssetCompiles
 	public static int Failed => entries.Values.Count( x => x.Status is Status.Failed or Status.Blocked );
 
 	/// <summary>
+	/// Whether a source failed, or was blocked by something it reads failing, and hasn't built since.
+	/// </summary>
+	public static bool IsFailing( string path )
+	{
+		if ( !entries.TryGetValue( Normalize( path ), out var entry ) ) return false;
+
+		return entry.Status is Status.Failed or Status.Blocked;
+	}
+
+	/// <summary>
 	/// How many compiles have finished of those known, while any run: the content build's after startup (startup's show on
 	/// the splash screen), and the shaders'.
 	/// </summary>

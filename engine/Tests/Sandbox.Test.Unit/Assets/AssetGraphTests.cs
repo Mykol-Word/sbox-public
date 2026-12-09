@@ -34,7 +34,7 @@ public class AssetGraphTests
 		{
 			Cache = AssetFactsCache.Load( Root + ".cache.json" );
 			Index = new AssetIndex( [Root], x => Types.GetValueOrDefault( x ), ( meta, _ ) => Guid.Empty );
-			Graph = new AssetGraph( Index, Cache, [(Root, Records)], "jpg", _ => true );
+			Graph = new AssetGraph( Index, Cache, [(Root, Records)], "jpg" );
 		}
 
 		public string Write( string relative, string text = "" )

@@ -36,9 +36,9 @@ internal sealed class FileFacts
 	public List<string> References { get; set; }
 
 	/// <summary>
-	/// The files a compile read, absolute.
+	/// The files a compile read, or found missing, as they were then.
 	/// </summary>
-	public List<string> Inputs { get; set; }
+	public List<InputStamp> Inputs { get; set; }
 
 	/// <summary>
 	/// The files a compile wrote, relative to the root they're in.
@@ -77,7 +77,7 @@ internal static class AssetFacts
 			Source = Path.Combine( root, record.Source ).Replace( '\\', '/' ),
 			Declared = record.Input is not null,
 			References = [],
-			Inputs = [],
+			Inputs = record.Inputs,
 			Outputs = [],
 		};
 
@@ -96,11 +96,6 @@ internal static class AssetFacts
 
 			var shader = SlangMaterialCompiler.ShaderModule( special.Name );
 			if ( shader is not null ) facts.References.Add( shader );
-		}
-
-		foreach ( var input in record.Inputs )
-		{
-			if ( input.Exists ) facts.Inputs.Add( input.Path );
 		}
 
 		foreach ( var output in record.Outputs.Keys )
