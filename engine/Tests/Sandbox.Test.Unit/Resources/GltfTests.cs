@@ -1,0 +1,106 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.Text;
+
+namespace Resources;
+
+[TestClass]
+public class GltfTests
+{
+	/// <summary>
+	/// A .glb: header, JSON chunk, binary chunk, each chunk padded to four bytes.
+	/// </summary>
+	static byte[] Glb( string json, byte[] binary )
+	{
+		var jsonBytes = Pad( Encoding.UTF8.GetBytes( json ), (byte)' ' );
+		var binaryBytes = Pad( binary, 0 );
+
+		using var stream = new MemoryStream();
+		using var writer = new BinaryWriter( stream );
+		writer.Write( 0x46546C67u );
+		writer.Write( 2u );
+		writer.Write( (uint)(12 + 8 + jsonBytes.Length + 8 + binaryBytes.Length) );
+		writer.Write( (uint)jsonBytes.Length );
+		writer.Write( 0x4E4F534Au );
+		writer.Write( jsonBytes );
+		writer.Write( (uint)binaryBytes.Length );
+		writer.Write( 0x004E4942u );
+		writer.Write( binaryBytes );
+		return stream.ToArray();
+	}
+
+	static byte[] Pad( byte[] bytes, byte with )
+	{
+		var padded = new byte[(bytes.Length + 3) / 4 * 4];
+		Array.Fill( padded, with );
+		bytes.CopyTo( padded, 0 );
+		return padded;
+	}
+
+	static byte[] Floats( params float[] values )
+	{
+		var bytes = new byte[values.Length * 4];
+		for ( var i = 0; i < values.Length; i++ )
+			BinaryPrimitives.WriteSingleLittleEndian( bytes.AsSpan( i * 4 ), values[i] );
+
+		return bytes;
+	}
+
+	[TestMethod]
+	public void BinaryWithInterleavedVertices()
+	{
+		// Three vertices, each a position then a normal (24 bytes), then three 16-bit indices
+		var vertices = Floats( 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1 );
+		byte[] indices = [0, 0, 2, 0, 1, 0];
+		byte[] binary = [.. vertices, .. indices];
+
+		var json = $$"""
+			{
+				"asset": { "version": "2.0" },
+				"buffers": [ { "byteLength": {{binary.Length}} } ],
+				"bufferViews": [
+					{ "buffer": 0, "byteOffset": 0, "byteLength": 72, "byteStride": 24 },
+					{ "buffer": 0, "byteOffset": 72, "byteLength": 6 }
+				],
+				"accessors": [
+					{ "bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+					{ "bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": 3, "type": "VEC3" },
+					{ "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+				],
+				"meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2 } ] } ]
+			}
+			""";
+
+		var file = GltfFile.Read( Glb( json, binary ), _ => throw new FileNotFoundException() );
+
+		CollectionAssert.AreEqual( new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, file.ReadFloats( 0, out var components ) );
+		Assert.AreEqual( 3, components );
+		CollectionAssert.AreEqual( new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1 }, file.ReadFloats( 1, out _ ) );
+		CollectionAssert.AreEqual( new[] { 0, 2, 1 }, file.ReadIntegers( 2 ) );
+		Assert.AreEqual( 1, file.Document.Meshes[0].Primitives[0].Attributes["NORMAL"] );
+	}
+
+	[TestMethod]
+	public void JsonWithDataUriAndNormalizedColours()
+	{
+		byte[] colours = [255, 0, 128, 255];
+		var uri = "data:application/octet-stream;base64," + Convert.ToBase64String( colours );
+
+		var json = $$"""
+			{
+				"asset": { "version": "2.0" },
+				"buffers": [ { "uri": "{{uri}}", "byteLength": 4 } ],
+				"bufferViews": [ { "buffer": 0, "byteLength": 4 } ],
+				"accessors": [ { "bufferView": 0, "componentType": 5121, "normalized": true, "count": 1, "type": "VEC4" } ]
+			}
+			""";
+
+		var file = GltfFile.Read( Encoding.UTF8.GetBytes( json ), _ => throw new FileNotFoundException() );
+		var colour = file.ReadFloats( 0, out _ );
+
+		Assert.AreEqual( 1f, colour[0] );
+		Assert.AreEqual( 0f, colour[1] );
+		Assert.AreEqual( 128 / 255f, colour[2], 1e-6f );
+	}
+}
