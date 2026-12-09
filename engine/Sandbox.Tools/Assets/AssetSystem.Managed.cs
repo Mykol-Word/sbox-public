@@ -6,6 +6,34 @@ using System.IO;
 namespace Editor;
 
 /// <summary>
+/// The switches that pick the asset system, read before the engine starts: nothing else here, so reading them
+/// initializes nothing else early.
+/// </summary>
+internal static class AssetSystemSwitches
+{
+	/// <summary>
+	/// The managed asset system answers for the content roots' assets (-managedassets).
+	/// </summary>
+	public static bool Managed => Sandbox.Utility.CommandLine.HasSwitch( "-managedassets" );
+
+	/// <summary>
+	/// Whether native's asset system does its work. The managed one turns it off (native's -disableassetsystem), unless
+	/// -nativeassetsystem keeps it running alongside. Off, it still lists assets for native tools, but reads nothing about
+	/// them: no dependencies, no edit info.
+	/// </summary>
+	public static bool NativeRuns
+	{
+		get
+		{
+			if ( Sandbox.Utility.CommandLine.HasSwitch( "-disableassetsystem" ) ) return false;
+			if ( !Managed ) return true;
+
+			return Sandbox.Utility.CommandLine.HasSwitch( "-nativeassetsystem" );
+		}
+	}
+}
+
+/// <summary>
 /// The managed asset system, behind -managedassets: an <see cref="AssetIndex"/> of the content roots and an
 /// <see cref="AssetGraph"/> of how their assets relate, served as <see cref="ManagedAsset"/>s through the same API as
 /// the native one. The native asset system still runs for its own tools; its assets are kept aside for what only native
@@ -16,13 +44,12 @@ public static partial class AssetSystem
 	/// <summary>
 	/// Whether the managed asset system answers for the content roots' assets, rather than the native one.
 	/// </summary>
-	internal static bool IsManaged { get; } = Sandbox.Utility.CommandLine.HasSwitch( "-managedassets" );
+	internal static bool IsManaged { get; } = AssetSystemSwitches.Managed;
 
 	/// <summary>
-	/// Whether native's asset system does its work: off with -disableassetsystem, when it still lists assets but reads
-	/// nothing about them, edit info included.
+	/// Whether native's asset system does its work (<see cref="AssetSystemSwitches.NativeRuns"/>).
 	/// </summary>
-	internal static bool NativeAssetSystemRuns { get; } = !Sandbox.Utility.CommandLine.HasSwitch( "-disableassetsystem" );
+	internal static bool NativeAssetSystemRuns { get; } = AssetSystemSwitches.NativeRuns;
 
 	[SkipHotload] internal static AssetIndex Index { get; private set; }
 	[SkipHotload] internal static AssetGraph Graph { get; private set; }

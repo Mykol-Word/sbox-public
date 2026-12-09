@@ -415,6 +415,10 @@ public class AppSystem
 		// Sound reads wave data from memory-mapped files instead of a 256 MiB arena native commits up front (S_Init)
 		commandLine += " -memory_map_sound";
 
+		// The managed asset system turns native's off: it still lists assets for native tools, but does no work on them
+		if ( createInfo.Flags.HasFlag( AppSystemFlags.IsEditor ) && !Editor.AssetSystemSwitches.NativeRuns )
+			commandLine += " -disableassetsystem";
+
 		_appSystem = CMaterialSystem2AppSystemDict.Create( createInfo.ToMaterialSystem2AppSystemDictCreateInfo() );
 
 		if ( createInfo.Flags.HasFlag( AppSystemFlags.IsEditor ) )
