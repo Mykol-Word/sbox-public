@@ -423,6 +423,9 @@ internal sealed class AssetIndex
 		var dot = relative.LastIndexOf( '.' );
 		if ( dot < 0 || dot < relative.LastIndexOf( '/' ) ) return false;
 
+		// What a map's lighting bake caches beside it is the bake's, not assets
+		if ( relative.Contains( "_bakeresourcecache/" ) ) return false;
+
 		var extension = relative[(dot + 1)..];
 		var compiledFrom = CompiledFrom( extension );
 
