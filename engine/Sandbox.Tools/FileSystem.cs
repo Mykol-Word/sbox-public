@@ -103,6 +103,8 @@ public static class FileSystem
 
 			QDir.addSearchPath( "toolimages", contentPath );
 		}
+
+		AssetSystem.ContentRootsChanged();
 	}
 
 	/// <summary>

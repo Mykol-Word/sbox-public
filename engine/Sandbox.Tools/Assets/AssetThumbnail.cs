@@ -140,7 +140,7 @@ static class AssetThumbnail
 			{
 				asset.CachedThumbnail = pix;
 
-				if ( asset is NativeAsset nativeAsset )
+				if ( AssetSystem.NativeOf( asset ) is { } nativeAsset )
 				{
 					IAssetPreviewSystem.OnThumbnailGenerated( nativeAsset.native, asset.CachedThumbnail.ptr );
 				}
@@ -232,7 +232,7 @@ static class AssetThumbnail
 
 		var pix = new Pixmap( 256, 256 );
 
-		if ( asset is NativeAsset nativeAsset )
+		if ( AssetSystem.NativeOf( asset ) is { } nativeAsset )
 		{
 			if ( IAssetPreviewSystem.RenderAssetThumbnail( nativeAsset.native, pix.ptr ) )
 			{

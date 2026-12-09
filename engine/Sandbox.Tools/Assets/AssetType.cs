@@ -406,6 +406,13 @@ public class AssetType
 	{
 		using var timing = ImportCustomTypeFilesScope.Start();
 
+		// The managed index finds a type's files by scanning for them
+		if ( AssetSystem.IsManaged )
+		{
+			AssetSystem.ContentRootsChanged();
+			return;
+		}
+
 		var sw = Stopwatch.StartNew();
 
 		// Looked up once per extension: FromExtension searches every type for one that isn't an asset

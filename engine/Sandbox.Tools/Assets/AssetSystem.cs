@@ -49,6 +49,8 @@ public static partial class AssetSystem
 		string path = System.IO.Path.Combine( project.GetRootPath(), ".sbox", "cloud.db" );
 		CloudDirectory = new CloudAssetDirectory( path );
 
+		if ( IsManaged ) InitializeManaged( project );
+
 		HasChanges = true;
 		IsInitialized = true;
 		Tick();
@@ -56,6 +58,8 @@ public static partial class AssetSystem
 
 	internal static void Shutdown()
 	{
+		SaveManaged();
+
 		CloudDirectory?.Dispose();
 		CloudDirectory = null;
 	}
@@ -63,6 +67,12 @@ public static partial class AssetSystem
 	internal static void AssetAdded( IAsset native )
 	{
 		// log.Trace( $"Asset Added: {native.GetAbsolutePath_Transient()}" );
+
+		if ( IsManaged )
+		{
+			NativeAdded( native );
+			return;
+		}
 
 		var a = new NativeAsset( native );
 
@@ -82,7 +92,10 @@ public static partial class AssetSystem
 		assetsByPath[asset.Path] = asset;
 		assetsByPath[asset.AbsolutePath] = asset;
 		assetsByPath[asset.RelativePath] = asset;
-		assetsByPath[asset.AbsoluteCompiledPath] = asset;
+
+		// A managed asset without a compiled file has none
+		if ( asset.AbsoluteCompiledPath is not null )
+			assetsByPath[asset.AbsoluteCompiledPath] = asset;
 	}
 
 
@@ -94,6 +107,12 @@ public static partial class AssetSystem
 	/// </summary>
 	internal static void AssetRemoved( uint index )
 	{
+		if ( IsManaged )
+		{
+			NativeRemoved( index );
+			return;
+		}
+
 		var a = allAssets[index];
 		Assert.NotNull( a );
 
@@ -113,7 +132,8 @@ public static partial class AssetSystem
 
 	internal static void RecordAssetOpen( uint index )
 	{
-		var a = allAssets[index];
+		var a = IsManaged ? ManagedOf( index ) : allAssets[index];
+		if ( a is null ) return;
 		Assert.NotNull( a );
 
 		a.LastOpened = DateTime.Now;
@@ -122,6 +142,12 @@ public static partial class AssetSystem
 
 	internal static void AssetChanged( uint index )
 	{
+		if ( IsManaged )
+		{
+			NativeChanged( index );
+			return;
+		}
+
 		var asset = allAssets[index];
 		UpdateAsset( asset );
 
@@ -135,6 +161,9 @@ public static partial class AssetSystem
 
 	internal static void UpdateAssetAutoTags( uint index )
 	{
+		// Native finished an asset's dependencies; managed assets have their own
+		if ( IsManaged ) return;
+
 		allAssets[index].UpdateAutoTags();
 	}
 
@@ -160,6 +189,9 @@ public static partial class AssetSystem
 	{
 		if ( !HasChanges || !IsInitialized ) return;
 		HasChanges = false;
+
+		// Kept aside with the managed system on, and updated first for NativeOf
+		UpdateNative();
 
 		// Everything below is safe to do in parallel as long as our dependency info is up to date
 		// Which needs to be done on the main thread
@@ -204,6 +236,11 @@ public static partial class AssetSystem
 
 		path = path.Replace( '\\', '/' );
 
+		if ( FindManaged( path ) is { IsDeleted: false } managed )
+		{
+			return managed;
+		}
+
 		if ( assetsByPath.TryGetValue( path, out var asset ) && !asset.IsDeleted )
 		{
 			return asset;
@@ -224,11 +261,13 @@ public static partial class AssetSystem
 
 	internal static Asset Get( IAsset asset )
 	{
-		return allAssets[asset.GetAssetIndexInt()];
+		return Get( asset.GetAssetIndexInt() );
 	}
 
 	internal static Asset Get( uint index )
 	{
+		if ( IsManaged ) return ManagedOf( index );
+
 		return allAssets[index];
 	}
 
@@ -275,9 +314,10 @@ public static partial class AssetSystem
 		ThreadSafe.AssertIsMainThread();
 
 		var asset = IAssetSystem.RegisterAssetFile( absoluteFilePath );
-		if ( !asset.IsValid ) return null;
+		if ( !asset.IsValid && !IsManaged ) return null;
 
-		var ret = Get( asset.GetAssetIndexInt() );
+		var ret = IsManaged ? RegisterManaged( absoluteFilePath ) : Get( asset.GetAssetIndexInt() );
+		if ( ret is null ) return null;
 
 		// Make sure the ResoureLibrary has proper loaded version, so that properties that target
 		// GameResources do not break child assets if child asset was not loaded with Asset.CreateUI beforehand.
@@ -294,6 +334,10 @@ public static partial class AssetSystem
 	{
 		// What the content build is publishing has no parent links yet
 		if ( EditorContentBuild.IsBuilding ) return;
+
+		// The managed graph doesn't know what uses an asset that has no open data (a compiled-only one), so it can't tell
+		// what nothing uses
+		if ( IsManaged ) return;
 
 		using var timing = DeleteOrphansScope.Start();
 
@@ -447,7 +491,7 @@ public static partial class AssetSystem
 			var picked = AssetPickedWrapper.Create();
 			foreach ( var asset in assets )
 			{
-				if ( asset is NativeAsset nativeAsset )
+				if ( NativeOf( asset ) is { } nativeAsset )
 				{
 					picked.AddAsset( nativeAsset.native );
 				}
