@@ -364,6 +364,18 @@ internal class SlangMaterialCompiler : ResourceCompiler
 		}
 	}
 
+	/// <summary>
+	/// The shader module a material's special dependency on its shader names (<see cref="ShaderDependency"/>), or null if
+	/// it's of another version.
+	/// </summary>
+	internal static string ShaderModule( string name )
+	{
+		var parts = name.Split( '|' );
+		if ( parts.Length < 5 || parts[0] != DependencyVersion ) return null;
+
+		return Uri.UnescapeDataString( parts[1] );
+	}
+
 	static readonly ConditionalWeakTable<PassModule, ConcurrentDictionary<string, MaterialInputs>> inputsByFeatures = new();
 
 	/// <summary>

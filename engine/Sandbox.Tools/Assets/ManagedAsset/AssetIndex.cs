@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
-using System.Text.Json;
 
 namespace Editor;
 
@@ -69,10 +68,10 @@ internal sealed class AssetIndex
 	readonly record struct FileOwner( string Path, string Type, bool IsCompiled );
 
 	static readonly EnumerationOptions Recursive = new() { RecurseSubdirectories = true, AttributesToSkip = 0 };
-	static readonly JsonDocumentOptions MetaOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
 	readonly string[] roots;
 	readonly Func<string, string> typeOf;
+	readonly Func<string, DiskStamp, Guid> readGuid;
 
 	/// <summary>
 	/// Every root's assets, shadowed or not, by root and path.
@@ -87,10 +86,12 @@ internal sealed class AssetIndex
 	/// <param name="roots">Absolute content folders, in the order they're searched.</param>
 	/// <param name="typeOf">An extension's type: lowercase and without the dot ("png") to its type's primary extension
 	/// ("jpg"), or null if no asset has it.</param>
-	public AssetIndex( IEnumerable<string> roots, Func<string, string> typeOf )
+	/// <param name="readGuid">The guid a .meta file names, given its path and stamp.</param>
+	public AssetIndex( IEnumerable<string> roots, Func<string, string> typeOf, Func<string, DiskStamp, Guid> readGuid )
 	{
 		this.roots = roots.Select( NormalizeRoot ).Distinct( StringComparer.OrdinalIgnoreCase ).ToArray();
 		this.typeOf = typeOf;
+		this.readGuid = readGuid;
 	}
 
 	public IReadOnlyList<string> Roots => roots;
@@ -158,6 +159,30 @@ internal sealed class AssetIndex
 		if ( guid == Guid.Empty ) return null;
 
 		return byGuid.GetValueOrDefault( guid );
+	}
+
+	/// <summary>
+	/// The path of the asset a file belongs to, whether or not it's there: a root-relative or absolute file, with a
+	/// source's or a compiled file's extension. Null if it's outside the roots or no asset type has its extension.
+	/// </summary>
+	public string PathOf( string file )
+	{
+		if ( string.IsNullOrWhiteSpace( file ) ) return null;
+
+		var relative = file.Replace( '\\', '/' );
+		if ( System.IO.Path.IsPathFullyQualified( relative ) )
+		{
+			var full = Normalize( relative );
+
+			var root = RootOf( full );
+			if ( root is null ) return null;
+
+			relative = full[root.Length..];
+		}
+
+		if ( !TryClassify( relative.TrimStart( '/' ).ToLowerInvariant(), out var owner ) ) return null;
+
+		return owner.Path;
 	}
 
 	/// <summary>
@@ -381,33 +406,11 @@ internal sealed class AssetIndex
 		return asset with { Meta = Normalize( meta.FullName ), MetaStamp = DiskStamp.Of( meta ) };
 	}
 
-	static IndexedAsset WithGuid( IndexedAsset asset )
+	IndexedAsset WithGuid( IndexedAsset asset )
 	{
 		if ( asset.Meta is null ) return asset;
 
-		return asset with { Guid = ReadGuid( asset.Meta ) };
-	}
-
-	/// <summary>
-	/// The guid a .meta file names, or empty if it names none or can't be read.
-	/// </summary>
-	public static Guid ReadGuid( string meta )
-	{
-		try
-		{
-			using var stream = File.OpenRead( meta );
-			using var document = JsonDocument.Parse( stream, MetaOptions );
-
-			var root = document.RootElement;
-			if ( root.ValueKind != JsonValueKind.Object ) return default;
-			if ( !root.TryGetProperty( "guid", out var guid ) ) return default;
-
-			return guid.TryGetGuid( out var value ) ? value : default;
-		}
-		catch ( Exception e ) when ( e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException )
-		{
-			return default;
-		}
+		return asset with { Guid = readGuid( asset.Meta, asset.MetaStamp ) };
 	}
 
 	/// <summary>

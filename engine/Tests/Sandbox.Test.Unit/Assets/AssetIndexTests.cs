@@ -18,7 +18,7 @@ public class AssetIndexTests
 		["vmap"] = "vmap",
 	};
 
-	static AssetIndex Index( params string[] roots ) => new( roots, x => Types.GetValueOrDefault( x ) );
+	static AssetIndex Index( params string[] roots ) => new( roots, x => Types.GetValueOrDefault( x ), ( meta, _ ) => AssetFacts.ReadMeta( meta ).Guid ?? Guid.Empty );
 
 	static string Write( string root, string relative, string text = "" )
 	{
