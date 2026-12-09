@@ -52,7 +52,7 @@ internal static class GltfModels
 			var file = GltfFile.Read( fileSystem.ReadAllBytes( path ).ToArray(), relative => fileSystem.ReadAllBytes( Path.Combine( folder, relative ) ).ToArray() );
 			model = Build( file, path );
 		}
-		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException )
+		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException or ArgumentOutOfRangeException )
 		{
 			Log.Warning( $"Couldn't load the model {path}: {e.Message}" );
 			return null;
@@ -105,7 +105,7 @@ internal static class GltfModels
 		{
 			foreach ( var primitive in file.Document.Meshes[node.Mesh.Value].Primitives )
 			{
-				var material = MaterialOf( file.Document, primitive.Material, materials );
+				var material = MaterialOf( file, path, primitive.Material, materials );
 				builder.AddMesh( BuildMesh( file, primitive, world, material ) );
 			}
 		}
@@ -176,18 +176,52 @@ internal static class GltfModels
 	}
 
 	/// <summary>
-	/// The game's material a glTF material names (a path, or a name under materials/), else the default one.
+	/// The game's material a glTF material names (a path, or a name under materials/), else the default one with the glTF
+	/// material's base colour.
 	/// </summary>
-	static Material MaterialOf( GltfDocument document, int? index, Dictionary<int, Material> materials )
+	static Material MaterialOf( GltfFile file, string path, int? index, Dictionary<int, Material> materials )
 	{
 		var key = index ?? -1;
 		if ( materials.TryGetValue( key, out var known ) ) return known;
 
-		var name = index is { } i ? document.Materials[i].Name : null;
-		var material = FindMaterial( name ) ?? Material.Load( DefaultMaterial );
+		var gltf = index is { } i ? file.Document.Materials[i] : null;
+		var material = FindMaterial( gltf?.Name );
+		material ??= BaseColourMaterial( file, gltf?.PbrMetallicRoughness, $"{path}#{key}" );
+		material ??= Material.Load( DefaultMaterial );
 
 		materials[key] = material;
 		return material;
+	}
+
+	/// <summary>
+	/// A copy of the default material drawing a base colour texture and factor, or null if there's neither.
+	/// </summary>
+	static Material BaseColourMaterial( GltfFile file, GltfPbrMetallicRoughness pbr, string name )
+	{
+		if ( pbr is null ) return null;
+
+		var texture = ReadTexture( file, pbr.BaseColorTexture, name );
+		var factor = pbr.BaseColorFactor is { Length: 4 } f ? new Color( f[0], f[1], f[2], f[3] ) : Color.White;
+		if ( texture is null && factor == Color.White ) return null;
+
+		var material = Material.Load( DefaultMaterial ).CreateCopy( name );
+		material.Set( "Color", texture ?? Texture.White );
+
+		// glTF's factor is linear, the shader's tint sRGB
+		material.Set( "g_vColorTint", factor.ToSrgb() );
+		return material;
+	}
+
+	/// <summary>
+	/// The image a texture reference shows, or null if there's none or it can't be decoded.
+	/// </summary>
+	static Texture ReadTexture( GltfFile file, GltfTextureInfo info, string name )
+	{
+		if ( info is null ) return null;
+		if ( file.Document.Textures[info.Index].Source is not { } image ) return null;
+
+		using var stream = new MemoryStream( file.ReadImage( image ) );
+		return TextureLoader.Image.Load( stream, name );
 	}
 
 	static Material FindMaterial( string name )
