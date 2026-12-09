@@ -66,6 +66,7 @@ public partial class MapInstance : Component, Component.ExecuteInEditor
 	string loadedMapName;
 	Action releaseMapRequirement;
 	IDisposable _systemOverridesScope;
+	BakedLightmap _mapLightmap;
 
 	/// <summary>
 	/// The VPK joining clients mount before applying the scene snapshot.
@@ -132,7 +133,16 @@ public partial class MapInstance : Component, Component.ExecuteInEditor
 		}
 	}
 
-	protected override Task OnLoad( LoadingContext context ) => Active ? LoadMapAsync( context ) : Task.CompletedTask;
+	protected override async Task OnLoad( LoadingContext context )
+	{
+		if ( !Active ) return;
+
+		if ( !await LoadMapAsync( context ) && !string.IsNullOrWhiteSpace( MapName ) && loadedMapName == MapName && !Scene.IsEditor )
+		{
+			// can't play without the map, sorry!
+			throw new SceneLoadException( $"Failed to load map: {MapName}" );
+		}
+	}
 
 	/// <summary>
 	/// Unload the current map.
@@ -157,6 +167,9 @@ public partial class MapInstance : Component, Component.ExecuteInEditor
 
 		_systemOverridesScope?.Dispose();
 		_systemOverridesScope = null;
+
+		if ( _mapLightmap is not null && Scene?.Lightmap == _mapLightmap ) Scene.Lightmap = null;
+		_mapLightmap = null;
 
 		if ( GameObject.IsValid() && GameObject.Children is not null )
 		{
@@ -368,6 +381,10 @@ public partial class MapInstance : Component, Component.ExecuteInEditor
 		// Set up a blob context to resolve binary data in the map scene.
 		using var blobs = BlobDataSerializer.Load( sceneFile.BinaryData, path );
 		using var batchGroup = CallbackBatch.Batch();
+
+		// The editor saves Scene.Lightmap into the host scene, so the map's bake only applies in game
+		if ( !Scene.IsEditor && Scene.Lightmap is null )
+			_mapLightmap = BakedLightmap.Deserialize( Scene, sceneFile.SceneProperties?["Lightmap"] as JsonObject );
 
 		foreach ( var json in sceneFile.GameObjects )
 		{
