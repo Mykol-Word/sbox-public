@@ -319,6 +319,14 @@ public partial class Texture
 		}
 
 		//
+		// KTX2 loader
+		//
+		if ( TextureLoader.Ktx2.IsAppropriate( filepath ) )
+		{
+			return TextureLoader.Ktx2.Load( filesystem, filepath, warnOnMissing );
+		}
+
+		//
 		// Image loader
 		//
 		if ( TextureLoader.Image.IsAppropriate( filepath ) )

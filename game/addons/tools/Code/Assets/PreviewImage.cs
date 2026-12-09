@@ -4,6 +4,7 @@ namespace Editor.Assets;
 
 [AssetPreview( "jpg" )]
 [AssetPreview( "vtex" )]
+[AssetPreview( "ktx2" )]
 class PreviewImage : AssetPreview
 {
 	internal Texture Texture { get; set; }

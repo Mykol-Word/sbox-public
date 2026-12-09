@@ -381,12 +381,14 @@ public class AssetType
 	}
 
 	/// <summary>
-	/// Formats managed code loads itself that native has no asset type for, and what they load as: glTF models.
+	/// Formats managed code loads itself that native has no asset type for, what they load as, and the native type they
+	/// look like in the editor: glTF models, KTX2 textures.
 	/// </summary>
-	static readonly (string Name, string Extension, Type Resource)[] OpenFormats =
+	static readonly (string Name, string Extension, Type Resource, Func<AssetType> Like)[] OpenFormats =
 	[
-		("glTF Model", "glb", typeof( Model )),
-		("glTF Model (JSON)", "gltf", typeof( Model )),
+		("glTF Model", "glb", typeof( Sandbox.Model ), () => Model),
+		("glTF Model (JSON)", "gltf", typeof( Sandbox.Model ), () => Model),
+		("KTX2 Texture", "ktx2", typeof( Sandbox.Texture ), () => Texture),
 	];
 
 	/// <summary>
@@ -397,7 +399,7 @@ public class AssetType
 	{
 		var created = false;
 
-		foreach ( var (name, extension, resource) in OpenFormats )
+		foreach ( var (name, extension, resource, like) in OpenFormats )
 		{
 			var type = AssetTypeCache.Values.FirstOrDefault( x => x.FileExtension == extension );
 			if ( type is null )
@@ -412,10 +414,11 @@ public class AssetType
 			type.IsOpenFormat = true;
 			type.ResourceType = resource;
 			type.PrefersIconThumbnail = false;
-			type.Color = Model?.Color ?? type.Color;
-			type.Category = Model?.Category ?? type.Category;
-			type.IconPathLarge = Model?.IconPathLarge ?? type.IconPathLarge;
-			type.IconPathSmall = Model?.IconPathSmall ?? type.IconPathSmall;
+			var look = like();
+			type.Color = look?.Color ?? type.Color;
+			type.Category = look?.Category ?? type.Category;
+			type.IconPathLarge = look?.IconPathLarge ?? type.IconPathLarge;
+			type.IconPathSmall = look?.IconPathSmall ?? type.IconPathSmall;
 			type.Init();
 		}
 
