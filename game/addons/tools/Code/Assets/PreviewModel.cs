@@ -1,6 +1,8 @@
 ﻿namespace Editor.Assets;
 
 [AssetPreview( "vmdl" )]
+[AssetPreview( "glb" )]
+[AssetPreview( "gltf" )]
 class PreviewModel : AssetPreview
 {
 	public override float PreviewWidgetCycleSpeed => 0.2f;

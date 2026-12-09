@@ -163,7 +163,12 @@ public class AssetType
 	/// <summary>
 	/// Whether this asset is loaded and published as its original source file.
 	/// </summary>
-	public bool IsUncompiled => _assetTypeAttribute?.IsUncompiled ?? false;
+	public bool IsUncompiled => (_assetTypeAttribute?.IsUncompiled ?? false) || IsOpenFormat;
+
+	/// <summary>
+	/// A format managed code loads itself, with no compile (<see cref="OpenFormats"/>).
+	/// </summary>
+	internal bool IsOpenFormat { get; private set; }
 
 	public override string ToString() => FriendlyName;
 
@@ -366,13 +371,55 @@ public class AssetType
 	{
 		using var timing = UpdateCustomTypesScope.Start();
 
-		bool bChanged = false;
+		bool bChanged = RegisterOpenFormats();
 		foreach ( var t in EditorTypeLibrary.GetTypesWithAttribute<AssetTypeAttribute>() )
 		{
 			bChanged = UpdateType( t.Type, t.Attribute ) || bChanged;
 		}
 
 		return bChanged;
+	}
+
+	/// <summary>
+	/// Formats managed code loads itself that native has no asset type for, and what they load as: glTF models.
+	/// </summary>
+	static readonly (string Name, string Extension, Type Resource)[] OpenFormats =
+	[
+		("glTF Model", "glb", typeof( Model )),
+		("glTF Model (JSON)", "gltf", typeof( Model )),
+	];
+
+	/// <summary>
+	/// Registers <see cref="OpenFormats"/> with native as uncompiled types, so their files are assets used as they are.
+	/// True if any was new.
+	/// </summary>
+	static bool RegisterOpenFormats()
+	{
+		var created = false;
+
+		foreach ( var (name, extension, resource) in OpenFormats )
+		{
+			var type = AssetTypeCache.Values.FirstOrDefault( x => x.FileExtension == extension );
+			if ( type is null )
+			{
+				IAssetSystem.UpdateGameResourceType( name, extension, true );
+				type = AssetTypeCache.Values.FirstOrDefault( x => x.FileExtension == extension );
+				if ( type is null ) continue;
+
+				created = true;
+			}
+
+			type.IsOpenFormat = true;
+			type.ResourceType = resource;
+			type.PrefersIconThumbnail = false;
+			type.Color = Model?.Color ?? type.Color;
+			type.Category = Model?.Category ?? type.Category;
+			type.IconPathLarge = Model?.IconPathLarge ?? type.IconPathLarge;
+			type.IconPathSmall = Model?.IconPathSmall ?? type.IconPathSmall;
+			type.Init();
+		}
+
+		return created;
 	}
 
 	private static bool UpdateType( TypeDescription type, AssetTypeAttribute attribute )
@@ -420,7 +467,7 @@ public class AssetType
 		foreach ( var file in FileSystem.Content.FindFile( "/", "*", true ) )
 		{
 			var ext = System.IO.Path.GetExtension( file );
-			if ( !custom.TryGetValue( ext, out var isCustom ) ) custom[ext] = isCustom = FromExtension( ext )?._assetTypeAttribute is not null;
+			if ( !custom.TryGetValue( ext, out var isCustom ) ) custom[ext] = isCustom = IsRegisteredHere( FromExtension( ext ) );
 			if ( !isCustom ) continue;
 
 			AssetSystem.RegisterFile( FileSystem.Content.GetFullPath( file ) );
@@ -430,6 +477,16 @@ public class AssetType
 		{
 			Log.Warning( $"ImportCustomTypeFiles took {sw.Elapsed.TotalSeconds:0.00} seconds" );
 		}
+	}
+
+	/// <summary>
+	/// A type managed code registers, whose files native doesn't find by itself: a game resource's, or an open format's.
+	/// </summary>
+	static bool IsRegisteredHere( AssetType type )
+	{
+		if ( type is null ) return false;
+
+		return type._assetTypeAttribute is not null || type.IsOpenFormat;
 	}
 
 	/// <summary>

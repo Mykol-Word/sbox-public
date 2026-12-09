@@ -2,7 +2,7 @@
 
 namespace Editor;
 
-[DropObject( "model", "vmdl", "vmdl_c" )]
+[DropObject( "model", "vmdl", "vmdl_c", "glb", "gltf" )]
 partial class ModelDropObject : BaseDropObject
 {
 	Model model;
