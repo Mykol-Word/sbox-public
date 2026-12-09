@@ -1,0 +1,283 @@
+using System.IO;
+using Matrix4x4 = System.Numerics.Matrix4x4;
+using NumericsQuaternion = System.Numerics.Quaternion;
+using NumericsVector3 = System.Numerics.Vector3;
+
+namespace Sandbox;
+
+/// <summary>
+/// Models read from glTF files (.glb, .gltf) and built with <see cref="ModelBuilder"/>: no compile, no compiled file.
+/// Each is kept by path and read again once its file changes.
+/// </summary>
+internal static class GltfModels
+{
+	/// <summary>
+	/// glTF is in metres, s&amp;box in inches.
+	/// </summary>
+	const float UnitsPerMetre = 39.3701f;
+
+	/// <summary>
+	/// What a primitive whose material names no material of the game's draws with.
+	/// </summary>
+	const string DefaultMaterial = "materials/default.vmat";
+
+	sealed record Loaded( long Size, DateTime Time, Model Model );
+
+	static readonly Dictionary<string, Loaded> loaded = new( StringComparer.OrdinalIgnoreCase );
+
+	public static bool IsGltf( string path )
+	{
+		var extension = Path.GetExtension( path );
+		return extension.Equals( ".glb", StringComparison.OrdinalIgnoreCase ) || extension.Equals( ".gltf", StringComparison.OrdinalIgnoreCase );
+	}
+
+	/// <summary>
+	/// The model in a glTF file, or null if there's no such file or it can't be read.
+	/// </summary>
+	public static Model Load( string path, BaseFileSystem fileSystem )
+	{
+		ThreadSafe.AssertIsMainThread();
+
+		if ( !fileSystem.FileExists( path ) ) return null;
+
+		var size = fileSystem.FileSize( path );
+		var time = fileSystem.GetLastWriteTime( path );
+		if ( loaded.TryGetValue( path, out var known ) && known.Size == size && known.Time == time ) return known.Model;
+
+		Model model;
+		try
+		{
+			var folder = Path.GetDirectoryName( path );
+			var file = GltfFile.Read( fileSystem.ReadAllBytes( path ).ToArray(), relative => fileSystem.ReadAllBytes( Path.Combine( folder, relative ) ).ToArray() );
+			model = Build( file, path );
+		}
+		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException )
+		{
+			Log.Warning( $"Couldn't load the model {path}: {e.Message}" );
+			return null;
+		}
+
+		loaded[path] = new Loaded( size, time, model );
+		return model;
+	}
+
+	static Model Build( GltfFile file, string path )
+	{
+		var builder = Model.Builder.WithName( path );
+		var materials = new Dictionary<int, Material>();
+
+		foreach ( var (node, world) in MeshNodes( file.Document ) )
+		{
+			foreach ( var primitive in file.Document.Meshes[node.Mesh.Value].Primitives )
+			{
+				var material = MaterialOf( file.Document, primitive.Material, materials );
+				builder.AddMesh( BuildMesh( file, primitive, world, material ) );
+			}
+		}
+
+		return builder.Create();
+	}
+
+	/// <summary>
+	/// The nodes with a mesh in the scene the asset shows, each with its transform into the model's space.
+	/// </summary>
+	static List<(GltfNode Node, Matrix4x4 World)> MeshNodes( GltfDocument document )
+	{
+		var found = new List<(GltfNode, Matrix4x4)>();
+		var pending = new Stack<(int Node, Matrix4x4 Parent)>();
+
+		foreach ( var root in SceneRoots( document ) )
+		{
+			pending.Push( (root, Matrix4x4.Identity) );
+		}
+
+		while ( pending.TryPop( out var next ) )
+		{
+			var node = document.Nodes[next.Node];
+
+			// Row vectors: a node's transform comes first, then its parent's
+			var world = LocalMatrix( node ) * next.Parent;
+			if ( node.Mesh is not null ) found.Add( (node, world) );
+
+			foreach ( var child in node.Children )
+			{
+				pending.Push( (child, world) );
+			}
+		}
+
+		return found;
+	}
+
+	/// <summary>
+	/// The root nodes of the scene the asset shows, or, with no scenes, every node that isn't another's child.
+	/// </summary>
+	static IEnumerable<int> SceneRoots( GltfDocument document )
+	{
+		if ( document.Scenes.Count > 0 ) return document.Scenes[document.Scene ?? 0].Nodes;
+
+		var children = new HashSet<int>();
+		foreach ( var node in document.Nodes )
+		{
+			children.UnionWith( node.Children );
+		}
+
+		return Enumerable.Range( 0, document.Nodes.Count ).Where( x => !children.Contains( x ) );
+	}
+
+	/// <summary>
+	/// A node's transform for row vectors. A glTF matrix is column-major, which read in order is that already.
+	/// </summary>
+	static Matrix4x4 LocalMatrix( GltfNode node )
+	{
+		if ( node.Matrix is { Length: 16 } m )
+			return new Matrix4x4( m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15] );
+
+		var local = Matrix4x4.Identity;
+		if ( node.Scale is { Length: 3 } scale ) local *= Matrix4x4.CreateScale( scale[0], scale[1], scale[2] );
+		if ( node.Rotation is { Length: 4 } rotation ) local *= Matrix4x4.CreateFromQuaternion( new NumericsQuaternion( rotation[0], rotation[1], rotation[2], rotation[3] ) );
+		if ( node.Translation is { Length: 3 } translation ) local *= Matrix4x4.CreateTranslation( translation[0], translation[1], translation[2] );
+
+		return local;
+	}
+
+	/// <summary>
+	/// The game's material a glTF material names (a path, or a name under materials/), else the default one.
+	/// </summary>
+	static Material MaterialOf( GltfDocument document, int? index, Dictionary<int, Material> materials )
+	{
+		var key = index ?? -1;
+		if ( materials.TryGetValue( key, out var known ) ) return known;
+
+		var name = index is { } i ? document.Materials[i].Name : null;
+		var material = FindMaterial( name ) ?? Material.Load( DefaultMaterial );
+
+		materials[key] = material;
+		return material;
+	}
+
+	static Material FindMaterial( string name )
+	{
+		if ( string.IsNullOrWhiteSpace( name ) ) return null;
+
+		var path = name.EndsWith( ".vmat", StringComparison.OrdinalIgnoreCase ) ? name : $"materials/{name}.vmat";
+		if ( !FileSystem.Mounted.FileExists( path ) && !FileSystem.Mounted.FileExists( path + "_c" ) ) return null;
+
+		return Material.Load( path );
+	}
+
+	static Mesh BuildMesh( GltfFile file, GltfPrimitive primitive, Matrix4x4 world, Material material )
+	{
+		if ( primitive.Mode != GltfPrimitiveMode.Triangles )
+			throw new NotSupportedException( $"glTF primitive mode {primitive.Mode}: only triangles are supported" );
+
+		if ( !primitive.Attributes.TryGetValue( "POSITION", out var positionAccessor ) )
+			throw new InvalidDataException( "glTF primitive has no POSITION" );
+
+		var positions = file.ReadFloats( positionAccessor, out _ );
+		var count = positions.Length / 3;
+		var indices = primitive.Indices is { } indexAccessor ? file.ReadIntegers( indexAccessor ) : Enumerable.Range( 0, count ).ToArray();
+
+		var normals = ReadAttribute( file, primitive, "NORMAL", out _ );
+		var tangents = ReadAttribute( file, primitive, "TANGENT", out _ );
+		var uvs = ReadAttribute( file, primitive, "TEXCOORD_0", out _ );
+		var colours = ReadAttribute( file, primitive, "COLOR_0", out var colourComponents );
+
+		// Normals and tangents turn with the model, but stretch the other way when it's scaled unevenly
+		Matrix4x4.Invert( world, out var inverse );
+		var normalMatrix = Matrix4x4.Transpose( inverse );
+
+		var vertices = new Vertex[count];
+
+		for ( var v = 0; v < count; v++ )
+		{
+			var position = ToGame( NumericsVector3.Transform( Read3( positions, v ), world ) ) * UnitsPerMetre;
+			var vertex = new Vertex( position ) { Color = Color32.White };
+
+			if ( normals is not null )
+				vertex.Normal = ToGame( NumericsVector3.Normalize( NumericsVector3.TransformNormal( Read3( normals, v ), normalMatrix ) ) );
+
+			if ( tangents is not null )
+			{
+				var direction = ToGame( NumericsVector3.Normalize( NumericsVector3.TransformNormal( Read3( tangents, v, 4 ), world ) ) );
+				vertex.Tangent = new Vector4( direction, tangents[v * 4 + 3] );
+			}
+
+			if ( uvs is not null ) vertex.TexCoord0 = new Vector4( uvs[v * 2], uvs[v * 2 + 1], 0, 0 );
+			if ( colours is not null ) vertex.Color = Colour( colours, v, colourComponents );
+
+			vertices[v] = vertex;
+		}
+
+		if ( normals is null ) ComputeNormals( vertices, indices );
+		if ( tangents is null ) ComputeTangents( vertices );
+
+		var mesh = new Mesh( material );
+		mesh.CreateVertexBuffer<Vertex>( vertices.Length, vertices );
+		mesh.CreateIndexBuffer( indices.Length, indices );
+		mesh.Bounds = BBox.FromPoints( vertices.Select( x => x.Position ) );
+		return mesh;
+	}
+
+	static float[] ReadAttribute( GltfFile file, GltfPrimitive primitive, string name, out int components )
+	{
+		components = 0;
+		if ( !primitive.Attributes.TryGetValue( name, out var accessor ) ) return null;
+
+		return file.ReadFloats( accessor, out components );
+	}
+
+	static NumericsVector3 Read3( float[] values, int element, int components = 3 )
+	{
+		var at = element * components;
+		return new NumericsVector3( values[at], values[at + 1], values[at + 2] );
+	}
+
+	/// <summary>
+	/// glTF's axes (X left, Y up, Z forward) as s&amp;box's (X forward, Y left, Z up). Both are right-handed.
+	/// </summary>
+	internal static Vector3 ToGame( NumericsVector3 v ) => new( v.Z, v.X, v.Y );
+
+	static Color32 Colour( float[] colours, int element, int components )
+	{
+		var at = element * components;
+		var alpha = components == 4 ? colours[at + 3] : 1f;
+
+		return new Color( colours[at], colours[at + 1], colours[at + 2], alpha ).ToColor32();
+	}
+
+	/// <summary>
+	/// Each vertex's normal as the sum of its triangles' faces, for a primitive that has none.
+	/// </summary>
+	static void ComputeNormals( Vertex[] vertices, int[] indices )
+	{
+		for ( var i = 0; i + 2 < indices.Length; i += 3 )
+		{
+			var a = indices[i];
+			var b = indices[i + 1];
+			var c = indices[i + 2];
+
+			var face = Vector3.Cross( vertices[b].Position - vertices[a].Position, vertices[c].Position - vertices[a].Position );
+			vertices[a].Normal += face;
+			vertices[b].Normal += face;
+			vertices[c].Normal += face;
+		}
+
+		for ( var v = 0; v < vertices.Length; v++ )
+		{
+			vertices[v].Normal = vertices[v].Normal.Normal;
+		}
+	}
+
+	/// <summary>
+	/// A tangent at right angles to each normal, for a primitive that has none.
+	/// </summary>
+	static void ComputeTangents( Vertex[] vertices )
+	{
+		for ( var v = 0; v < vertices.Length; v++ )
+		{
+			var normal = vertices[v].Normal;
+			var tangent = MathF.Abs( normal.z ) < 0.9f ? Vector3.Cross( Vector3.Up, normal ).Normal : Vector3.Forward;
+			vertices[v].Tangent = new Vector4( tangent, 1 );
+		}
+	}
+}

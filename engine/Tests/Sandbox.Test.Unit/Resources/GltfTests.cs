@@ -81,6 +81,15 @@ public class GltfTests
 		Assert.AreEqual( 1, file.Document.Meshes[0].Primitives[0].Attributes["NORMAL"] );
 	}
 
+	/// <summary>glTF's up, forward and left (+Y, +Z, +X) are the game's.</summary>
+	[TestMethod]
+	public void AxesBecomeTheGames()
+	{
+		Assert.AreEqual( Vector3.Up, GltfModels.ToGame( new System.Numerics.Vector3( 0, 1, 0 ) ) );
+		Assert.AreEqual( Vector3.Forward, GltfModels.ToGame( new System.Numerics.Vector3( 0, 0, 1 ) ) );
+		Assert.AreEqual( Vector3.Left, GltfModels.ToGame( new System.Numerics.Vector3( 1, 0, 0 ) ) );
+	}
+
 	[TestMethod]
 	public void JsonWithDataUriAndNormalizedColours()
 	{

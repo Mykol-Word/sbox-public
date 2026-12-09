@@ -35,6 +35,10 @@ public partial class Model
 			if ( Sandbox.Mounting.Directory.TryLoad( id.Path, out object model ) && model is Model m )
 				return m;
 
+			// An open format, read by managed code: no compiled file
+			if ( GltfModels.IsGltf( id.Path ) )
+				return GltfModels.Load( id.Path, FileSystem.Mounted ) ?? Error;
+
 			if ( Game.Resources.TryGet<Model>( id.Path, out var resource ) )
 				return resource;
 
@@ -60,6 +64,9 @@ public partial class Model
 
 		if ( await Sandbox.Mounting.Directory.TryLoadAsync( filename ) is Model m )
 			return m;
+
+		if ( GltfModels.IsGltf( filename ) )
+			return GltfModels.Load( filename, FileSystem.Mounted ) ?? Error;
 
 		if ( Game.Resources.TryGet<Model>( filename, out var resource ) )
 			return resource;
