@@ -382,13 +382,14 @@ public class AssetType
 
 	/// <summary>
 	/// Formats managed code loads itself that native has no asset type for, what they load as, and the native type they
-	/// look like in the editor: glTF models, KTX2 textures.
+	/// look like in the editor: glTF models, KTX2 textures, PBR materials.
 	/// </summary>
 	static readonly (string Name, string Extension, Type Resource, Func<AssetType> Like)[] OpenFormats =
 	[
 		("glTF Model", "glb", typeof( Sandbox.Model ), () => Model),
 		("glTF Model (JSON)", "gltf", typeof( Sandbox.Model ), () => Model),
 		("KTX2 Texture", "ktx2", typeof( Sandbox.Texture ), () => Texture),
+		("PBR Material", "pbrmat", typeof( Sandbox.Material ), () => Material),
 	];
 
 	/// <summary>

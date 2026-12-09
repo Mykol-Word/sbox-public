@@ -1,6 +1,7 @@
 ﻿namespace Editor.Assets;
 
 [AssetPreview( "vmat" )]
+[AssetPreview( "pbrmat" )]
 class PreviewMaterial : AssetPreview
 {
 	public override float PreviewWidgetCycleSpeed => 0.2f;

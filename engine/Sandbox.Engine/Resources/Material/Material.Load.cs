@@ -56,6 +56,10 @@ public partial class Material
 		if ( !string.IsNullOrWhiteSpace( filename ) && Directory.TryLoad( filename, out object model ) && model is Material m )
 			return m;
 
+		// An open format, built by managed code: no compiled file
+		if ( PbrMaterialFiles.IsPbrMaterial( filename ) )
+			return PbrMaterialFiles.Load( filename, FileSystem.Mounted ) ?? FromNative( NativeGlue.Resources.GetMaterial( filename, Guid.Empty ), filename );
+
 		return FromNative( NativeGlue.Resources.GetMaterial( filename, Guid.Empty ), filename );
 	}
 
@@ -70,6 +74,9 @@ public partial class Material
 
 		if ( !string.IsNullOrWhiteSpace( filename ) && await Directory.TryLoadAsync( filename ) is Material m )
 			return m;
+
+		if ( PbrMaterialFiles.IsPbrMaterial( filename ) )
+			return Load( filename );
 
 		using var manifest = AsyncResourceLoader.Load( filename );
 		if ( manifest is not null )

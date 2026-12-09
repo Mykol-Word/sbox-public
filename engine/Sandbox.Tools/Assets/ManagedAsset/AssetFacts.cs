@@ -136,8 +136,27 @@ internal static class AssetFacts
 	public static FileFacts ReadSource( string file, string root )
 	{
 		if ( GltfModels.IsGltf( file ) ) return ReadGltf( file, root );
+		if ( PbrMaterialFiles.IsPbrMaterial( file ) ) return ReadPbrMaterial( file, root );
 
 		return ReadJson( file );
+	}
+
+	/// <summary>
+	/// A .pbrmat: the images it names, relative to it, and the compressed textures made from them, which ship with it.
+	/// </summary>
+	public static FileFacts ReadPbrMaterial( string file, string root )
+	{
+		var facts = new FileFacts { References = [], GameFiles = [] };
+		var pbr = PbrMaterialFiles.Describe( File.ReadAllBytes( file ), file[root.Length..].ToLowerInvariant() );
+		if ( pbr is null ) return facts;
+
+		foreach ( var image in new[] { pbr.BaseColor, pbr.MetallicRoughness, pbr.Normal, pbr.Occlusion, pbr.Emissive } )
+		{
+			if ( image is not null ) facts.GameFiles.Add( image.Name );
+		}
+
+		facts.GameFiles.AddRange( PbrTextures.CompiledPaths( pbr ) );
+		return facts;
 	}
 
 	/// <summary>
@@ -263,8 +282,7 @@ internal static class AssetFacts
 		// A file that isn't well formed can have nulls for its lists and their items
 		foreach ( var material in document.Materials ?? [] )
 		{
-			var path = GltfModels.MaterialPath( material?.Name );
-			if ( path is not null ) facts.Optional.Add( path );
+			facts.Optional.AddRange( GltfModels.MaterialPaths( material?.Name ) );
 		}
 
 		var folder = Path.GetDirectoryName( file );

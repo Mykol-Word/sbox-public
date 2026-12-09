@@ -315,18 +315,12 @@ internal static partial class GltfModels
 			Emissive = Image( gltf.EmissiveTexture ),
 			EmissiveFactor = gltf.EmissiveFactor is { Length: 3 } e ? new Color( e[0], e[1], e[2] ) : Color.Black,
 			EmissiveStrength = gltf.Extensions?.EmissiveStrength?.EmissiveStrength ?? 1,
-			AlphaMode = AlphaModeOf( gltf.AlphaMode ),
+			AlphaMode = PbrMaterials.AlphaModeOf( gltf.AlphaMode ),
 			AlphaCutoff = gltf.AlphaCutoff,
 			DoubleSided = gltf.DoubleSided,
 		};
 	}
 
-	static PbrAlphaMode AlphaModeOf( string mode ) => mode switch
-	{
-		"MASK" => PbrAlphaMode.Mask,
-		"BLEND" => PbrAlphaMode.Blend,
-		_ => PbrAlphaMode.Opaque,
-	};
 
 	/// <summary>
 	/// The image a texture reference shows, or null for none, or one the file doesn't have.
@@ -356,7 +350,7 @@ internal static partial class GltfModels
 	/// <summary>
 	/// A relative path with its "." and ".." steps taken, lowercase with forward slashes, as the engine names files.
 	/// </summary>
-	static string Collapse( string path )
+	internal static string Collapse( string path )
 	{
 		var parts = new List<string>();
 
@@ -378,23 +372,26 @@ internal static partial class GltfModels
 
 	static Material FindMaterial( string name )
 	{
-		var path = MaterialPath( name );
-		if ( path is null ) return null;
-		if ( !FileSystem.Mounted.FileExists( path ) && !FileSystem.Mounted.FileExists( path + "_c" ) ) return null;
+		foreach ( var path in MaterialPaths( name ) )
+		{
+			if ( !FileSystem.Mounted.FileExists( path ) && !FileSystem.Mounted.FileExists( path + "_c" ) ) continue;
 
-		return Material.Load( path );
+			return Material.Load( path );
+		}
+
+		return null;
 	}
 
 	/// <summary>
-	/// The game material a glTF material's name names, used if it's there: a path, or a name under materials/. Null if it
-	/// has no name.
+	/// The game materials a glTF material's name could name, in the order they're looked for, the first there used: a path
+	/// (.vmat or .pbrmat), or a name under materials/ as a .vmat, then a .pbrmat. None if it has no name.
 	/// </summary>
-	internal static string MaterialPath( string name )
+	internal static List<string> MaterialPaths( string name )
 	{
-		if ( string.IsNullOrWhiteSpace( name ) ) return null;
-		if ( name.EndsWith( ".vmat", StringComparison.OrdinalIgnoreCase ) ) return name;
+		if ( string.IsNullOrWhiteSpace( name ) ) return [];
+		if ( name.EndsWith( ".vmat", StringComparison.OrdinalIgnoreCase ) || PbrMaterialFiles.IsPbrMaterial( name ) ) return [name];
 
-		return $"materials/{name}.vmat";
+		return [$"materials/{name}.vmat", $"materials/{name}.pbrmat"];
 	}
 
 	/// <summary>

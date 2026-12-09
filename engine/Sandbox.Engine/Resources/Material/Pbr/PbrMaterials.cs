@@ -11,7 +11,16 @@ internal static class PbrMaterials
 	public static Material Create( BaseFileSystem fileSystem, PbrMaterial pbr )
 	{
 		var material = Material.Load( DefaultMaterial ).CreateCopy( pbr.Name );
+		Apply( material, fileSystem, pbr );
+		return material;
+	}
 
+	/// <summary>
+	/// Sets everything a description says on a material <see cref="Create"/> made, features off as well as on, so the
+	/// same material can take a changed description.
+	/// </summary>
+	public static void Apply( Material material, BaseFileSystem fileSystem, PbrMaterial pbr )
+	{
 		// The shader's tint is sRGB
 		material.Set( "g_tColor", PbrTextures.Color( fileSystem, pbr ) ?? Texture.White );
 		material.Set( "g_vColorTint", pbr.BaseColorFactor.ToSrgb() );
@@ -24,46 +33,37 @@ internal static class PbrMaterials
 		SetAlpha( material, pbr );
 		SetEmission( material, fileSystem, pbr );
 
-		if ( pbr.DoubleSided ) material.SetFeature( "F_RENDER_BACKFACES", 1 );
-
-		return material;
+		material.SetFeature( "F_RENDER_BACKFACES", pbr.DoubleSided ? 1 : 0 );
 	}
+
+	public static PbrAlphaMode AlphaModeOf( string mode ) => mode switch
+	{
+		"MASK" => PbrAlphaMode.Mask,
+		"BLEND" => PbrAlphaMode.Blend,
+		_ => PbrAlphaMode.Opaque,
+	};
 
 	static void SetMetalness( Material material, BaseFileSystem fileSystem, PbrMaterial pbr )
 	{
-		if ( PbrTextures.MetalnessInColor( pbr ) )
-		{
-			material.SetFeature( "F_METALNESS_TEXTURE", 1 );
-			return;
-		}
+		var inColor = PbrTextures.MetalnessInColor( pbr );
+		var onItsOwn = PbrTextures.MetalnessOnItsOwn( pbr );
 
-		if ( PbrTextures.MetalnessOnItsOwn( pbr ) )
-		{
-			material.SetFeature( "F_METALNESS_TEXTURE", 1 );
-			material.Set( "g_tMetalness", PbrTextures.Metalness( fileSystem, pbr ) );
-			return;
-		}
-
+		material.SetFeature( "F_METALNESS_TEXTURE", inColor || onItsOwn ? 1 : 0 );
 		material.Set( "g_flMetalness", pbr.MetallicFactor );
+
+		if ( onItsOwn ) material.Set( "g_tMetalness", PbrTextures.Metalness( fileSystem, pbr ) );
 	}
 
 	static void SetAlpha( Material material, PbrMaterial pbr )
 	{
 		var factor = pbr.BaseColorFactor.a;
 
-		if ( pbr.AlphaMode == PbrAlphaMode.Mask )
-		{
-			// The shader tests the texture's alpha alone: the factor's goes into the threshold
-			material.SetFeature( "F_ALPHA_TEST", 1 );
-			material.Set( "g_flAlphaTestReference", Math.Clamp( pbr.AlphaCutoff / MathF.Max( factor, 0.0001f ), 0.01f, 0.99f ) );
-			return;
-		}
+		// The shader tests the texture's alpha alone: the factor's goes into the threshold
+		material.SetFeature( "F_ALPHA_TEST", pbr.AlphaMode == PbrAlphaMode.Mask ? 1 : 0 );
+		material.Set( "g_flAlphaTestReference", Math.Clamp( pbr.AlphaCutoff / MathF.Max( factor, 0.0001f ), 0.01f, 0.99f ) );
 
-		if ( pbr.AlphaMode == PbrAlphaMode.Blend )
-		{
-			material.SetFeature( "F_TRANSLUCENT", 1 );
-			material.Set( "g_flOpacityScale", factor );
-		}
+		material.SetFeature( "F_TRANSLUCENT", pbr.AlphaMode == PbrAlphaMode.Blend ? 1 : 0 );
+		material.Set( "g_flOpacityScale", factor );
 	}
 
 	/// <summary>
@@ -74,7 +74,10 @@ internal static class PbrMaterials
 	{
 		var factor = pbr.EmissiveFactor * pbr.EmissiveStrength;
 		var brightest = MathF.Max( factor.r, MathF.Max( factor.g, factor.b ) );
-		if ( pbr.Emissive is null && brightest <= 0 ) return;
+		var emits = pbr.Emissive is not null || brightest > 0;
+
+		material.SetFeature( "F_SELF_ILLUM", emits ? 1 : 0 );
+		if ( !emits ) return;
 
 		var tint = factor;
 		var brightness = 0f;
@@ -84,7 +87,6 @@ internal static class PbrMaterials
 			brightness = MathF.Log2( brightest );
 		}
 
-		material.SetFeature( "F_SELF_ILLUM", 1 );
 		material.Set( "g_tSelfIllumMask", PbrTextures.Emissive( fileSystem, pbr ) ?? Texture.White );
 		material.Set( "g_vSelfIllumTint", tint.WithAlpha( 1 ).ToSrgb() );
 		material.Set( "g_flSelfIllumBrightness", brightness );

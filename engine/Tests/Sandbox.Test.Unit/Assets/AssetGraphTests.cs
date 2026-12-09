@@ -21,6 +21,7 @@ public class AssetGraphTests
 		["skel"] = "skel",
 		["prefab"] = "prefab",
 		["gltf"] = "gltf",
+		["pbrmat"] = "pbrmat",
 	};
 
 	sealed class Project : IDisposable
@@ -113,6 +114,29 @@ public class AssetGraphTests
 		CollectionAssert.AreEqual( new[] { "materials/wood.vmat" }, project.Graph.References( "models/crate.gltf", false ) );
 		CollectionAssert.AreEqual( Array.Empty<string>(), project.Graph.Unrecognized( "models/crate.gltf" ) );
 		CollectionAssert.AreEqual( new[] { "models/crate.bin", "textures/wood grain.png", "textures/wood grain.png.bc7.ktx2" }, project.Graph.GameFiles( "models/crate.gltf" ) );
+	}
+
+	/// <summary>
+	/// A .pbrmat's images are beside it and ship with it, and so do the textures packed from them.
+	/// </summary>
+	[TestMethod]
+	public void PbrMaterialsShipTheirImagesAndTextures()
+	{
+		using var project = new Project();
+		project.Write( "materials/wood.pbrmat", """
+			{
+				"baseColorTexture": "wood_color.png",
+				"metallicRoughnessTexture": "wood_mr.png",
+				"normalTexture": "../textures/wood_normal.png"
+			}
+			""" );
+		project.Build();
+
+		CollectionAssert.AreEqual( new[]
+		{
+			"materials/wood_color.png", "materials/wood_mr.png", "textures/wood_normal.png",
+			"materials/wood.pbrmat.color.ktx2", "materials/wood.pbrmat.normal.ktx2",
+		}, project.Graph.GameFiles( "materials/wood.pbrmat" ) );
 	}
 
 	[TestMethod]

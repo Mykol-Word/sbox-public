@@ -49,9 +49,9 @@ internal static class PbrTextures
 	{
 		if ( !MetalnessInColor( material ) )
 		{
-			if ( material.BaseColor is null ) return null;
+			if ( Read( material.BaseColor ) is not { } bytes ) return null;
 
-			return OpenTextures.Load( fileSystem, material.BaseColor.Name, material.BaseColor.Read(), TextureKind.Color );
+			return OpenTextures.Load( fileSystem, material.BaseColor.Name, bytes, TextureKind.Color );
 		}
 
 		var color = Read( material.BaseColor );
@@ -85,9 +85,8 @@ internal static class PbrTextures
 	/// </summary>
 	public static Texture Occlusion( BaseFileSystem fileSystem, PbrMaterial material )
 	{
-		if ( material.Occlusion is null ) return null;
+		if ( Read( material.Occlusion ) is not { } image ) return null;
 
-		var image = material.Occlusion.Read();
 		var strength = material.OcclusionStrength;
 
 		return OpenTextures.Load( fileSystem, $"{material.Name}.occlusion.ktx2", Source( image, strength ), compress => PackOcclusion( image, strength, compress ) );
@@ -98,9 +97,9 @@ internal static class PbrTextures
 	/// </summary>
 	public static Texture Emissive( BaseFileSystem fileSystem, PbrMaterial material )
 	{
-		if ( material.Emissive is null ) return null;
+		if ( Read( material.Emissive ) is not { } bytes ) return null;
 
-		return OpenTextures.Load( fileSystem, material.Emissive.Name, material.Emissive.Read(), TextureKind.Color );
+		return OpenTextures.Load( fileSystem, material.Emissive.Name, bytes, TextureKind.Color );
 	}
 
 	/// <summary>
@@ -109,8 +108,8 @@ internal static class PbrTextures
 	public static Texture Metalness( BaseFileSystem fileSystem, PbrMaterial material )
 	{
 		if ( !MetalnessOnItsOwn( material ) ) return null;
+		if ( Read( material.MetallicRoughness ) is not { } image ) return null;
 
-		var image = material.MetallicRoughness.Read();
 		var metallic = material.MetallicFactor;
 
 		return OpenTextures.Load( fileSystem, $"{material.Name}.metalness.ktx2", Source( image, metallic ), compress => PackMetalness( image, metallic, compress ) );
@@ -366,6 +365,9 @@ internal static class PbrTextures
 		return texels;
 	}
 
+	/// <summary>
+	/// An image's bytes, or null for none, or one that isn't there to read (which is then as if there were none).
+	/// </summary>
 	static byte[] Read( PbrImage image ) => image?.Read();
 
 	/// <summary>
