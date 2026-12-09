@@ -228,9 +228,29 @@ internal sealed class ManagedAsset : Asset
 		AssetSystem.NativeOf( this )?.RecordOpened();
 	}
 
-	internal override int FindIntEditInfo( string name ) => AssetSystem.NativeOf( this )?.FindIntEditInfo( name ) ?? 0;
+	/// <summary>
+	/// Edit info its last compile wrote, by its content build record. Without one, native reads it from the compiled
+	/// file while native's asset system runs; with that off, there's none.
+	/// </summary>
+	public override string FindStringEditInfo( string name )
+	{
+		var recorded = AssetSystem.Graph.EditInfo( Path, name );
+		if ( recorded is not null ) return recorded;
 
-	public override string FindStringEditInfo( string name ) => AssetSystem.NativeOf( this )?.FindStringEditInfo( name );
+		if ( !AssetSystem.NativeAssetSystemRuns ) return null;
+
+		return AssetSystem.NativeOf( this )?.FindStringEditInfo( name );
+	}
+
+	internal override int FindIntEditInfo( string name )
+	{
+		var recorded = AssetSystem.Graph.EditInfo( Path, name );
+		if ( recorded is not null ) return int.TryParse( recorded, out var value ) ? value : 0;
+
+		if ( !AssetSystem.NativeAssetSystemRuns ) return 0;
+
+		return AssetSystem.NativeOf( this )?.FindIntEditInfo( name ) ?? 0;
+	}
 
 	public override Model GetPreviewModel() => AssetSystem.NativeOf( this )?.GetPreviewModel();
 

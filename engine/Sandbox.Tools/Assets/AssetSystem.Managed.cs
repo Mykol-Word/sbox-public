@@ -18,6 +18,12 @@ public static partial class AssetSystem
 	/// </summary>
 	internal static bool IsManaged { get; } = Sandbox.Utility.CommandLine.HasSwitch( "-managedassets" );
 
+	/// <summary>
+	/// Whether native's asset system does its work: off with -disableassetsystem, when it still lists assets but reads
+	/// nothing about them, edit info included.
+	/// </summary>
+	internal static bool NativeAssetSystemRuns { get; } = !Sandbox.Utility.CommandLine.HasSwitch( "-disableassetsystem" );
+
 	[SkipHotload] internal static AssetIndex Index { get; private set; }
 	[SkipHotload] internal static AssetGraph Graph { get; private set; }
 	[SkipHotload] static AssetFactsCache facts;

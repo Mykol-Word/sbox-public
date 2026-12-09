@@ -200,6 +200,17 @@ internal sealed class AssetGraph
 	public bool HasRecord( string path ) => records.ContainsKey( path );
 
 	/// <summary>
+	/// Edit info the asset's last compile wrote, or null if it wrote none of that name or no record describes it.
+	/// </summary>
+	public string EditInfo( string path, string name )
+	{
+		if ( !records.TryGetValue( path, out var record ) ) return null;
+		if ( record.EditInfo is null ) return null;
+
+		return record.EditInfo.GetValueOrDefault( name );
+	}
+
+	/// <summary>
 	/// Whether the asset's last compile still holds as far as file stamps tell: every file it read, or found missing,
 	/// is as it was. False if no record describes it. A file touched without changing counts as changed until the
 	/// content build checks it again.

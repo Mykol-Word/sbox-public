@@ -50,6 +50,11 @@ internal sealed class FileFacts
 	/// </summary>
 	public List<string> GameFiles { get; set; }
 
+	/// <summary>
+	/// What a compile wrote for tools to read about the asset, by name.
+	/// </summary>
+	public Dictionary<string, string> EditInfo { get; set; }
+
 	public static FileFacts None => new();
 }
 
@@ -79,6 +84,7 @@ internal static class AssetFacts
 			References = [],
 			Inputs = record.Inputs,
 			Outputs = [],
+			EditInfo = record.EditInfo,
 		};
 
 		foreach ( var prerequisite in record.Prerequisites )
