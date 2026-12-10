@@ -22,12 +22,12 @@ internal static class PbrMaterials
 	public static void Apply( Material material, BaseFileSystem fileSystem, PbrMaterial pbr )
 	{
 		// The shader's tint is sRGB
-		material.Set( "g_tColor", PbrTextures.Color( fileSystem, pbr ) ?? Texture.White );
+		material.Set( "g_tColor", Load( fileSystem, PbrTextures.Color( pbr ) ) ?? Texture.White );
 		material.Set( "g_vColorTint", pbr.BaseColorFactor.ToSrgb() );
 
-		material.Set( "g_tNormal", PbrTextures.NormalRoughness( fileSystem, pbr ) );
+		material.Set( "g_tNormal", Load( fileSystem, PbrTextures.NormalRoughness( pbr ) ) ?? PbrTextures.FlatNormal( pbr ) );
 		material.Set( "g_flRoughnessScaleFactor", 1f );
-		material.Set( "g_tAmbientOcclusion", PbrTextures.Occlusion( fileSystem, pbr ) ?? Texture.White );
+		material.Set( "g_tAmbientOcclusion", Load( fileSystem, PbrTextures.Occlusion( pbr ) ) ?? Texture.White );
 
 		SetMetalness( material, fileSystem, pbr );
 		SetAlpha( material, pbr );
@@ -35,6 +35,8 @@ internal static class PbrMaterials
 
 		material.SetFeature( "F_RENDER_BACKFACES", pbr.DoubleSided ? 1 : 0 );
 	}
+
+	static Texture Load( BaseFileSystem fileSystem, OpenTexture texture ) => texture is null ? null : OpenTextures.Load( fileSystem, texture );
 
 	public static PbrAlphaMode AlphaModeOf( string mode ) => mode switch
 	{
@@ -51,7 +53,7 @@ internal static class PbrMaterials
 		material.SetFeature( "F_METALNESS_TEXTURE", inColor || onItsOwn ? 1 : 0 );
 		material.Set( "g_flMetalness", pbr.MetallicFactor );
 
-		if ( onItsOwn ) material.Set( "g_tMetalness", PbrTextures.Metalness( fileSystem, pbr ) );
+		if ( onItsOwn ) material.Set( "g_tMetalness", Load( fileSystem, PbrTextures.Metalness( pbr ) ) ?? Texture.White );
 	}
 
 	static void SetAlpha( Material material, PbrMaterial pbr )
@@ -87,7 +89,7 @@ internal static class PbrMaterials
 			brightness = MathF.Log2( brightest );
 		}
 
-		material.Set( "g_tSelfIllumMask", PbrTextures.Emissive( fileSystem, pbr ) ?? Texture.White );
+		material.Set( "g_tSelfIllumMask", Load( fileSystem, PbrTextures.Emissive( pbr ) ) ?? Texture.White );
 		material.Set( "g_vSelfIllumTint", tint.WithAlpha( 1 ).ToSrgb() );
 		material.Set( "g_flSelfIllumBrightness", brightness );
 		material.Set( "g_flSelfIllumScale", 1f );

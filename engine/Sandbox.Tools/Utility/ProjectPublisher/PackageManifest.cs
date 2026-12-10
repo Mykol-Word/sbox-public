@@ -331,6 +331,21 @@ public partial class ProjectPublisher
 			}
 		}
 
+		/// <summary>
+		/// Makes the compressed textures a glTF model's or a .pbrmat's images make, if they aren't there, before its game
+		/// files are collected: they're made when it's first drawn, which may not have happened. Off the main thread.
+		/// </summary>
+		static Task PrepareOpenTextures( Asset asset )
+		{
+			var path = asset.RelativePath;
+			if ( string.IsNullOrEmpty( path ) ) return Task.CompletedTask;
+
+			if ( GltfModels.IsGltf( path ) ) return Task.Run( () => GltfModels.PrepareTextures( path, FileSystem.Mounted ) );
+			if ( PbrMaterialFiles.IsPbrMaterial( path ) ) return Task.Run( () => PbrMaterialFiles.PrepareTextures( path, FileSystem.Mounted ) );
+
+			return Task.CompletedTask;
+		}
+
 		private async Task CollectAssets( List<Asset> assets, CancellationToken cancel, bool referencesCollected = false )
 		{
 			HashSet<Asset> AddedAssets = new();
@@ -367,6 +382,9 @@ public partial class ProjectPublisher
 					await CollectInputDependencies( ast );
 					await AddFile( ast.AbsolutePath, ast.RelativePath );
 				}
+
+				// An open format's compressed textures, made now if the editor hasn't drawn it yet
+				await PrepareOpenTextures( asset );
 
 				// Collect game-side files (data files to be packaged like navdata)
 				foreach ( var file in asset.GetAdditionalGameFiles() )

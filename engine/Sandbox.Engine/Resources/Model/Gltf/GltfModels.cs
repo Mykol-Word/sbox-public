@@ -372,14 +372,55 @@ internal static partial class GltfModels
 
 	static Material FindMaterial( string name )
 	{
+		var path = FindMaterialPath( name );
+		if ( path is null ) return null;
+
+		return Material.Load( path );
+	}
+
+	/// <summary>
+	/// The first of <see cref="MaterialPaths"/> that's there, or null.
+	/// </summary>
+	static string FindMaterialPath( string name )
+	{
 		foreach ( var path in MaterialPaths( name ) )
 		{
-			if ( !FileSystem.Mounted.FileExists( path ) && !FileSystem.Mounted.FileExists( path + "_c" ) ) continue;
-
-			return Material.Load( path );
+			if ( FileSystem.Mounted.FileExists( path ) || FileSystem.Mounted.FileExists( path + "_c" ) ) return path;
 		}
 
 		return null;
+	}
+
+	/// <summary>
+	/// Makes the compressed textures a glTF file's materials draw with ahead of its being loaded, so publishing ships them:
+	/// those of materials not named after a game material. Off the main thread is fine. The number made.
+	/// </summary>
+	public static int PrepareTextures( string path, BaseFileSystem fileSystem )
+	{
+		path = Resource.FixPath( path );
+		var made = 0;
+
+		try
+		{
+			var folder = Path.GetDirectoryName( path ) ?? "";
+			var file = GltfFile.Read( fileSystem.ReadAllBytes( path ).ToArray(), relative => fileSystem.ReadAllBytes( Collapse( $"{folder}/{relative}" ) ).ToArray() );
+
+			for ( var index = 0; index < file.Document.Materials.Count; index++ )
+			{
+				if ( FindMaterialPath( file.Document.Materials[index].Name ) is not null ) continue;
+
+				foreach ( var texture in PbrTextures.Textures( PbrOf( file.Document, path, index, file.ReadImage ) ) )
+				{
+					if ( OpenTextures.Prepare( fileSystem, texture ) ) made++;
+				}
+			}
+		}
+		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException or System.Text.Json.JsonException or ArgumentOutOfRangeException or IndexOutOfRangeException )
+		{
+			Log.Warning( $"Couldn't make the textures of {path}: {e.Message}" );
+		}
+
+		return made;
 	}
 
 	/// <summary>

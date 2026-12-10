@@ -116,6 +116,23 @@ internal static class PbrMaterialFiles
 	}
 
 	/// <summary>
+	/// Makes the compressed textures a .pbrmat's images make ahead of its being loaded, so publishing ships them. Off the main
+	/// thread is fine. The number made.
+	/// </summary>
+	public static int PrepareTextures( string path, BaseFileSystem fileSystem )
+	{
+		if ( Read( Resource.FixPath( path ), fileSystem, out _ ) is not { } pbr ) return 0;
+
+		var made = 0;
+		foreach ( var texture in PbrTextures.Textures( pbr ) )
+		{
+			if ( OpenTextures.Prepare( fileSystem, texture ) ) made++;
+		}
+
+		return made;
+	}
+
+	/// <summary>
 	/// What a .pbrmat file describes, its images read from the file system when they're needed, and the images it names
 	/// (as paths) in <paramref name="images"/>. Null if it can't be read.
 	/// </summary>

@@ -4,6 +4,12 @@ using System.Security.Cryptography;
 namespace Sandbox;
 
 /// <summary>
+/// A texture made from open data: its compressed form's path, what it's made from as text that changes when that does
+/// (hashes, factors), and how it's made, compressed or (false) as RGBA8, null if it can't be.
+/// </summary>
+internal sealed record OpenTexture( string Compiled, string Source, Func<bool, Ktx2Texture> Make );
+
+/// <summary>
 /// Textures made from open data (an image, or several packed together), compressed once by <see cref="TextureEncoder"/>
 /// into a .ktx2 and used again while what they're made from is the same (a hash of it is kept in the .ktx2). The editor
 /// writes them to the project's transient files; elsewhere a shipped one is used, or else one made uncompressed.
@@ -41,49 +47,86 @@ internal static class OpenTextures
 	}
 
 	/// <summary>
-	/// An image as a texture of a kind (<see cref="Load(BaseFileSystem, string, string, Func{bool, Ktx2Texture})"/>).
+	/// An image as a texture of a kind.
 	/// </summary>
-	/// <param name="fileSystem">Where to look for a compressed texture already made.</param>
 	/// <param name="image">What the compressed texture is named after (<see cref="CompiledPath"/>).</param>
 	/// <param name="bytes">The encoded image: PNG, JPEG and the rest the engine decodes.</param>
 	/// <param name="kind">What its texels are, which picks the format.</param>
-	public static Texture Load( BaseFileSystem fileSystem, string image, byte[] bytes, TextureKind kind )
+	public static OpenTexture OfImage( string image, byte[] bytes, TextureKind kind )
 	{
-		return Load( fileSystem, CompiledPath( image, kind ), Hash( bytes ), compress => EncodeImage( bytes, kind, compress ) );
+		return new OpenTexture( CompiledPath( image, kind ), Hash( bytes ), compress => EncodeImage( bytes, kind, compress ) );
 	}
 
 	/// <summary>
-	/// A texture made from open data: the one at <paramref name="compiled"/> if it was made from the same
-	/// <paramref name="source"/>, else one made now, compressed and kept if there's a cache, else uncompressed.
+	/// An image as a texture of a kind (<see cref="OfImage"/>), loaded.
+	/// </summary>
+	public static Texture Load( BaseFileSystem fileSystem, string image, byte[] bytes, TextureKind kind ) => Load( fileSystem, OfImage( image, bytes, kind ) );
+
+	/// <summary>
+	/// A texture made from open data: its compressed form if that was made from the same source, else one made now,
+	/// compressed and kept if there's a cache, else uncompressed.
 	/// </summary>
 	/// <param name="fileSystem">Where to look for a compressed texture already made.</param>
-	/// <param name="compiled">Its path, in the cache and wherever it ships.</param>
-	/// <param name="source">What it's made from, as text that changes when that does (hashes, factors).</param>
-	/// <param name="make">Makes it, compressed or (false) as RGBA8; null if it can't.</param>
-	public static Texture Load( BaseFileSystem fileSystem, string compiled, string source, Func<bool, Ktx2Texture> make )
+	/// <param name="texture">What it is and how it's made.</param>
+	public static Texture Load( BaseFileSystem fileSystem, OpenTexture texture )
 	{
-		source = $"{EncodingVersion}:{source}";
+		var source = Versioned( texture.Source );
 
-		var texture = ReadCompiled( fileSystem, compiled, source );
-		if ( texture is not null ) return texture;
+		var loaded = ReadCompiled( fileSystem, texture.Compiled, source );
+		if ( loaded is not null ) return loaded;
 
 		var compress = Cache is not null;
-		var file = make( compress );
+		var file = texture.Make( compress );
 		if ( file is null ) return null;
 
-		if ( compress )
-		{
-			file.Values["KTXwriter"] = "s&box";
-			file.Values[SourceKey] = source;
-			Write( compiled, file );
-		}
+		if ( compress ) Keep( texture.Compiled, file, source );
 
-		return TextureLoader.Ktx2.Create( file, compiled );
+		return TextureLoader.Ktx2.Create( file, texture.Compiled );
+	}
+
+	/// <summary>
+	/// Makes a texture's compressed form ahead of its being drawn (publishing ships it), unless one made from the same
+	/// source is there. Off the main thread is fine: nothing is uploaded. True if it made it; false without a cache.
+	/// </summary>
+	public static bool Prepare( BaseFileSystem fileSystem, OpenTexture texture )
+	{
+		if ( Cache is null ) return false;
+
+		var source = Versioned( texture.Source );
+		if ( IsCurrent( fileSystem, texture.Compiled, source ) ) return false;
+
+		var file = texture.Make( true );
+		if ( file is null ) return false;
+
+		Keep( texture.Compiled, file, source );
+		return true;
+	}
+
+	static string Versioned( string source ) => $"{EncodingVersion}:{source}";
+
+	static void Keep( string path, Ktx2Texture file, string source )
+	{
+		file.Values["KTXwriter"] = "s&box";
+		file.Values[SourceKey] = source;
+		Write( path, file );
 	}
 
 	public static string Hash( byte[] bytes ) => Convert.ToHexString( SHA256.HashData( bytes ) );
 
 	static Texture ReadCompiled( BaseFileSystem fileSystem, string path, string source )
+	{
+		var file = ReadFile( fileSystem, path, source );
+		if ( file is null ) return null;
+
+		return TextureLoader.Ktx2.Create( file, path );
+	}
+
+	static bool IsCurrent( BaseFileSystem fileSystem, string path, string source ) => ReadFile( fileSystem, path, source ) is not null;
+
+	/// <summary>
+	/// The compressed texture at a path if it was made from this source, else null.
+	/// </summary>
+	static Ktx2Texture ReadFile( BaseFileSystem fileSystem, string path, string source )
 	{
 		if ( !fileSystem.FileExists( path ) ) return null;
 
@@ -92,7 +135,7 @@ internal static class OpenTextures
 			var file = Ktx2Texture.Read( fileSystem.ReadAllBytes( path ) );
 			if ( !file.Values.TryGetValue( SourceKey, out var madeFrom ) || madeFrom != source ) return null;
 
-			return TextureLoader.Ktx2.Create( file, path );
+			return file;
 		}
 		catch ( Exception e ) when ( e is InvalidDataException or NotSupportedException or IOException )
 		{

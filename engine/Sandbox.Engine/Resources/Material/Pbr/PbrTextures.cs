@@ -3,8 +3,8 @@ using System.Globalization;
 namespace Sandbox;
 
 /// <summary>
-/// A <see cref="PbrMaterial"/>'s textures in the standard shader's layout (complex packing), packed from its images and
-/// kept compressed through <see cref="OpenTextures"/>. Factors the shader has no multiplier for are baked in.
+/// A <see cref="PbrMaterial"/>'s textures in the standard shader's layout (complex packing), packed from its images, as
+/// <see cref="OpenTexture"/>s to load or make ahead. Factors the shader has no multiplier for are baked in.
 /// </summary>
 internal static class PbrTextures
 {
@@ -45,13 +45,13 @@ internal static class PbrTextures
 	/// <summary>
 	/// Albedo in RGB; alpha the image's (opacity), or metalness (<see cref="MetalnessInColor"/>). Null with no image for it.
 	/// </summary>
-	public static Texture Color( BaseFileSystem fileSystem, PbrMaterial material )
+	public static OpenTexture Color( PbrMaterial material )
 	{
 		if ( !MetalnessInColor( material ) )
 		{
 			if ( Read( material.BaseColor ) is not { } bytes ) return null;
 
-			return OpenTextures.Load( fileSystem, material.BaseColor.Name, bytes, TextureKind.Color );
+			return OpenTextures.OfImage( material.BaseColor.Name, bytes, TextureKind.Color );
 		}
 
 		var color = Read( material.BaseColor );
@@ -59,60 +59,83 @@ internal static class PbrTextures
 		var metallic = material.MetallicFactor;
 		var source = Source( color, metallicRoughness, metallic );
 
-		return OpenTextures.Load( fileSystem, $"{material.Name}.color.ktx2", source, compress => PackColor( color, metallicRoughness, metallic, compress ) );
+		return new OpenTexture( $"{material.Name}.color.ktx2", source, compress => PackColor( color, metallicRoughness, metallic, compress ) );
 	}
 
 	/// <summary>
 	/// The normal, hemi-octahedral in RG, and roughness in B, from the normal map and the metallic-roughness image (flat,
-	/// and the roughness factor, where there's none). With neither, a small one made in memory and not kept.
+	/// and the roughness factor, where there's none). Null with neither: <see cref="FlatNormal"/> stands in.
 	/// </summary>
-	public static Texture NormalRoughness( BaseFileSystem fileSystem, PbrMaterial material )
+	public static OpenTexture NormalRoughness( PbrMaterial material )
 	{
 		var normal = Read( material.Normal );
 		var metallicRoughness = Read( material.MetallicRoughness );
+		if ( normal is null && metallicRoughness is null ) return null;
+
 		var scale = material.NormalScale;
 		var roughness = material.RoughnessFactor;
-
-		if ( normal is null && metallicRoughness is null )
-			return TextureLoader.Ktx2.Create( PackNormal( null, null, scale, roughness, false ), $"{material.Name}.normal" );
-
 		var source = Source( normal, metallicRoughness, scale, roughness );
-		return OpenTextures.Load( fileSystem, $"{material.Name}.normal.ktx2", source, compress => PackNormal( normal, metallicRoughness, scale, roughness, compress ) );
+
+		return new OpenTexture( $"{material.Name}.normal.ktx2", source, compress => PackNormal( normal, metallicRoughness, scale, roughness, compress ) );
+	}
+
+	/// <summary>
+	/// A small flat normal with the roughness factor, made in memory and not kept, for a material with neither a normal
+	/// map nor a metallic-roughness image.
+	/// </summary>
+	public static Texture FlatNormal( PbrMaterial material )
+	{
+		return TextureLoader.Ktx2.Create( PackNormal( null, null, 1, material.RoughnessFactor, false ), $"{material.Name}.normal" );
 	}
 
 	/// <summary>
 	/// Occlusion in R, its strength baked in. Null with no image for it.
 	/// </summary>
-	public static Texture Occlusion( BaseFileSystem fileSystem, PbrMaterial material )
+	public static OpenTexture Occlusion( PbrMaterial material )
 	{
 		if ( Read( material.Occlusion ) is not { } image ) return null;
 
 		var strength = material.OcclusionStrength;
 
-		return OpenTextures.Load( fileSystem, $"{material.Name}.occlusion.ktx2", Source( image, strength ), compress => PackOcclusion( image, strength, compress ) );
+		return new OpenTexture( $"{material.Name}.occlusion.ktx2", Source( image, strength ), compress => PackOcclusion( image, strength, compress ) );
 	}
 
 	/// <summary>
 	/// The emission's image as it is (its factor is the shader's tint). Null with no image for it.
 	/// </summary>
-	public static Texture Emissive( BaseFileSystem fileSystem, PbrMaterial material )
+	public static OpenTexture Emissive( PbrMaterial material )
 	{
 		if ( Read( material.Emissive ) is not { } bytes ) return null;
 
-		return OpenTextures.Load( fileSystem, material.Emissive.Name, bytes, TextureKind.Color );
+		return OpenTextures.OfImage( material.Emissive.Name, bytes, TextureKind.Color );
 	}
 
 	/// <summary>
 	/// Metalness in every channel (the shader reads G) for <see cref="MetalnessOnItsOwn"/>, else null.
 	/// </summary>
-	public static Texture Metalness( BaseFileSystem fileSystem, PbrMaterial material )
+	public static OpenTexture Metalness( PbrMaterial material )
 	{
 		if ( !MetalnessOnItsOwn( material ) ) return null;
 		if ( Read( material.MetallicRoughness ) is not { } image ) return null;
 
 		var metallic = material.MetallicFactor;
 
-		return OpenTextures.Load( fileSystem, $"{material.Name}.metalness.ktx2", Source( image, metallic ), compress => PackMetalness( image, metallic, compress ) );
+		return new OpenTexture( $"{material.Name}.metalness.ktx2", Source( image, metallic ), compress => PackMetalness( image, metallic, compress ) );
+	}
+
+	/// <summary>
+	/// Every texture made from a material's images: what to make ahead of its being drawn.
+	/// </summary>
+	public static List<OpenTexture> Textures( PbrMaterial material )
+	{
+		var textures = new List<OpenTexture>();
+
+		foreach ( var texture in new[] { Color( material ), NormalRoughness( material ), Occlusion( material ), Emissive( material ), Metalness( material ) } )
+		{
+			if ( texture is not null ) textures.Add( texture );
+		}
+
+		return textures;
 	}
 
 	static Ktx2Texture PackColor( byte[] color, byte[] metallicRoughness, float metallic, bool compress )
