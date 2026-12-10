@@ -51,7 +51,10 @@ internal partial class SoundData
 			throw new ArgumentException( "Invalid WAV file format" );
 		}
 		var riffLength = (long)reader.ReadUInt32() + 8;
-		if ( (riffLength != stream.Length && riffLength != stream.Length + 1)
+
+		// A file cut short says it's longer than it is: its data is read as far as it goes, as native's compile reads it
+		var truncated = riffLength > stream.Length + 1;
+		if ( (riffLength != stream.Length && riffLength != stream.Length + 1 && !truncated)
 			|| reader.Read( header ) != 4 || !header.SequenceEqual( WAVE ) )
 			throw new ArgumentException( "Invalid WAV file format" );
 
@@ -74,7 +77,12 @@ internal partial class SoundData
 			var chunkStart = stream.Position;
 
 			if ( chunkStart + chunkSize > stream.Length )
-				throw new ArgumentException( "Invalid chunk size in WAV file" );
+			{
+				if ( !truncated || !header.SequenceEqual( DATA ) )
+					throw new ArgumentException( "Invalid chunk size in WAV file" );
+
+				chunkSize = (uint)(stream.Length - chunkStart);
+			}
 
 			if ( header.SequenceEqual( FMT ) )
 			{
@@ -142,6 +150,9 @@ internal partial class SoundData
 			throw new ArgumentException( "Invalid WAV bits per sample" );
 		var bytesPerSample = (uint)bitsPerSample / 8;
 		var sampleSize = bytesPerSample * channels;
+
+		// Cut short, its last sample frame may be partial
+		if ( truncated ) dataSize -= dataSize % sampleSize;
 
 		if ( dataSize % sampleSize != 0 )
 			throw new ArgumentException( "Data chunk size is not a multiple of sample size" );
