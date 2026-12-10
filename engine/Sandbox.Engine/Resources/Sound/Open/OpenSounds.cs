@@ -15,12 +15,12 @@ internal static class OpenSounds
 	/// <summary>
 	/// Goes up when the compile changes, so sounds compiled the old way are compiled again.
 	/// </summary>
-	const int CompileVersion = 1;
+	const int CompileVersion = 2;
 
 	/// <summary>
 	/// The source files a sound is compiled from, in the order they're looked for.
 	/// </summary>
-	static readonly string[] SourceExtensions = [".wav", ".mp3", ".ogg"];
+	public static readonly string[] SourceExtensions = [".wav", ".mp3", ".ogg"];
 
 	/// <summary>
 	/// Where compiled sounds are written: the project's transient files in the editor, none elsewhere.
@@ -44,13 +44,18 @@ internal static class OpenSounds
 	public static string CompiledPath( string source ) => $"{source}.snd";
 
 	/// <summary>
+	/// Whether this is a sound source compiled here.
+	/// </summary>
+	public static bool IsSource( string path ) => Array.IndexOf( SourceExtensions, Path.GetExtension( path ).ToLowerInvariant() ) >= 0;
+
+	/// <summary>
 	/// After a file changes: a sound made here from it (its source, or the source's .meta) is stopped and dropped, so
 	/// the next load compiles it again.
 	/// </summary>
 	public static void Hotload( string path )
 	{
 		var source = path.EndsWith( ".meta", StringComparison.OrdinalIgnoreCase ) ? path[..^5] : path;
-		if ( Array.IndexOf( SourceExtensions, Path.GetExtension( source ).ToLowerInvariant() ) < 0 ) return;
+		if ( !IsSource( source ) ) return;
 
 		var vsnd = Path.ChangeExtension( Resource.FixPath( source ), ".vsnd" );
 		if ( !made.Remove( vsnd ) ) return;
@@ -118,7 +123,7 @@ internal static class OpenSounds
 
 	/// <summary>
 	/// A source's compiled sound, compiled and kept now unless one made from the same source and .meta is there. Null
-	/// if its settings aren't compiled by managed code yet. Off the main thread is fine.
+	/// if it can't be. Off the main thread is fine.
 	/// </summary>
 	public static byte[] Prepare( BaseFileSystem fileSystem, string source )
 	{
@@ -138,9 +143,9 @@ internal static class OpenSounds
 		{
 			compiled = SoundCompile.Compile( bytes, Path.GetExtension( source ), SoundCompileSettings.Read( meta ), key );
 		}
-		catch ( NotSupportedException e )
+		catch ( Exception e )
 		{
-			Log.Info( $"{source} is compiled by native: {e.Message}" );
+			Log.Warning( $"{source} couldn't be compiled: {e.Message}" );
 			return null;
 		}
 

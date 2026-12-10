@@ -13,7 +13,7 @@ namespace Editor;
 /// </summary>
 internal sealed class AssetFactsCache
 {
-	const int Version = 1;
+	const int Version = 2;
 
 	sealed class Saved
 	{

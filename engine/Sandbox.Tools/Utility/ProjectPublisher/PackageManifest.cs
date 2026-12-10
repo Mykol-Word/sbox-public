@@ -332,18 +332,32 @@ public partial class ProjectPublisher
 		}
 
 		/// <summary>
-		/// Makes the compressed textures a glTF model's or a .pbrmat's images make, if they aren't there, before its game
-		/// files are collected: they're made when it's first drawn, which may not have happened. Off the main thread.
+		/// Makes what an open format's game files are made from it, if they aren't there, before they're collected: a glTF
+		/// model's or a .pbrmat's compressed textures, made when it's first drawn, and a sound managed code compiles, made
+		/// when it first loads. Either may not have happened. Off the main thread.
 		/// </summary>
-		static Task PrepareOpenTextures( Asset asset )
+		static Task PrepareOpenFormats( Asset asset )
 		{
 			var path = asset.RelativePath;
 			if ( string.IsNullOrEmpty( path ) ) return Task.CompletedTask;
 
 			if ( GltfModels.IsGltf( path ) ) return Task.Run( () => GltfModels.PrepareTextures( path, FileSystem.Mounted ) );
 			if ( PbrMaterialFiles.IsPbrMaterial( path ) ) return Task.Run( () => PbrMaterialFiles.PrepareTextures( path, FileSystem.Mounted ) );
+			if ( ShipsOpenSound( asset ) ) return Task.Run( () => OpenSounds.Prepare( FileSystem.Mounted, asset.GetSourceFile( false ) ) );
 
 			return Task.CompletedTask;
+		}
+
+		/// <summary>
+		/// A sound managed code compiles (with the managed asset system): what ships is its open form, a game file, not a
+		/// native compiled file left from before.
+		/// </summary>
+		static bool ShipsOpenSound( Asset asset )
+		{
+			if ( !OpenSounds.Preferred ) return false;
+
+			var source = asset.GetSourceFile( false );
+			return !string.IsNullOrEmpty( source ) && OpenSounds.IsSource( source );
 		}
 
 		private async Task CollectAssets( List<Asset> assets, CancellationToken cancel, bool referencesCollected = false )
@@ -383,8 +397,8 @@ public partial class ProjectPublisher
 					await AddFile( ast.AbsolutePath, ast.RelativePath );
 				}
 
-				// An open format's compressed textures, made now if the editor hasn't drawn it yet
-				await PrepareOpenTextures( asset );
+				// An open format's compressed textures or compiled sound, made now if the editor hasn't yet
+				await PrepareOpenFormats( asset );
 
 				// Collect game-side files (data files to be packaged like navdata)
 				foreach ( var file in asset.GetAdditionalGameFiles() )
@@ -443,6 +457,8 @@ public partial class ProjectPublisher
 
 				await AddFile( abs, rel );
 			}
+
+			if ( ShipsOpenSound( asset ) ) return true;
 
 			{
 				var abs = asset.GetCompiledFile( true );

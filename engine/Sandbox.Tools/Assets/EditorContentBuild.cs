@@ -548,7 +548,12 @@ internal static class EditorContentBuild
 		if ( key == compilerKey ) return compiler;
 
 		compilerKey = key;
-		compiler = new ResourceCompiler( null, new AssetTypeTable( EngineFileSystem.Root.GetFullPath( "bin/assettypes.txt" ) ), mounts, null )
+
+		// With the managed asset system, managed code compiles sounds when they load and when they're published
+		var types = new AssetTypeTable( EngineFileSystem.Root.GetFullPath( "bin/assettypes.txt" ) );
+		if ( AssetSystem.IsManaged ) types.Leave( OpenSounds.SourceExtensions );
+
+		compiler = new ResourceCompiler( null, types, mounts, null )
 		{
 			InProcess = ( mode, source, input, staging, report, args ) => ContentCompilerHost.RunJob( mode, source, input, staging, report, args ),
 		};

@@ -129,7 +129,8 @@ internal static class AssetFacts
 	}
 
 	/// <summary>
-	/// An asset's source: a glTF model's (<see cref="ReadGltf"/>), else a resource's JSON (<see cref="ReadJson"/>).
+	/// An asset's source: a glTF model's (<see cref="ReadGltf"/>), a .pbrmat's, a sound's, else a resource's JSON
+	/// (<see cref="ReadJson"/>).
 	/// </summary>
 	/// <param name="file">The source file.</param>
 	/// <param name="root">The content root it's in.</param>
@@ -137,8 +138,17 @@ internal static class AssetFacts
 	{
 		if ( GltfModels.IsGltf( file ) ) return ReadGltf( file, root );
 		if ( PbrMaterialFiles.IsPbrMaterial( file ) ) return ReadPbrMaterial( file, root );
+		if ( OpenSounds.IsSource( file ) ) return ReadSound( file, root );
 
 		return ReadJson( file );
+	}
+
+	/// <summary>
+	/// A sound's source: the sound managed code compiles from it, which ships with it.
+	/// </summary>
+	public static FileFacts ReadSound( string file, string root )
+	{
+		return new FileFacts { References = [], GameFiles = [OpenSounds.CompiledPath( file[root.Length..].ToLowerInvariant() )] };
 	}
 
 	/// <summary>

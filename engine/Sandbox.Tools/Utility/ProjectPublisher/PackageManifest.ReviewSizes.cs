@@ -41,7 +41,7 @@ public partial class ProjectPublisher
 						files[ReviewPath( relative )] = ReadReviewFileSize( absolute );
 				}
 				var compiled = asset.GetCompiledFile( false );
-				AddFileSize( compiled, asset.GetCompiledFile( true ) );
+				if ( !ShipsOpenSound( asset ) ) AddFileSize( compiled, asset.GetCompiledFile( true ) );
 				if ( asset.AssetType.HasDependencies && string.IsNullOrEmpty( compiled ) ) files[$"unknown:{ReviewPath( asset.Path )}"] = null;
 				var source = asset.GetSourceFile( false );
 				var assetPath = ReviewPath( asset.Path );
