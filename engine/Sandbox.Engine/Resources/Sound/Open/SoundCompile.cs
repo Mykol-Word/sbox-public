@@ -20,6 +20,20 @@ internal sealed class SoundCompileSettings
 
 	public bool ForceMono { get; set; }
 	public bool TrimSilence { get; set; }
+
+	/// <summary>
+	/// What trimming takes for silence: below this on every channel, in decibels of full scale.
+	/// </summary>
+	public float TrimThreshold { get; set; } = -60;
+
+	/// <summary>
+	/// What trimming leaves of the silence at each end, in milliseconds.
+	/// </summary>
+	public float TrimPadMs { get; set; }
+
+	/// <summary>
+	/// To <see cref="Loudness.Target"/>, instead of the gain.
+	/// </summary>
 	public bool Normalize { get; set; }
 
 	/// <summary>
@@ -58,8 +72,7 @@ internal sealed class SoundCompileSettings
 internal static class SoundCompile
 {
 	/// <summary>
-	/// The sound's compiled file. Throws <see cref="NotSupportedException"/> for a setting it doesn't do (normalizing and
-	/// trimming silence, whose native meaning isn't known yet) and for more than two channels compressed.
+	/// The sound's compiled file, made in native's order: silence trimmed, the gain, mono, the rate, then normalized.
 	/// </summary>
 	/// <param name="source">The source file: WAV, MP3 or Ogg Vorbis.</param>
 	/// <param name="extension">Its extension, with the dot.</param>
@@ -67,9 +80,6 @@ internal static class SoundCompile
 	/// <param name="sourceKey">What it's made from, as text (<see cref="OpenSoundInfo.Source"/>).</param>
 	public static byte[] Compile( byte[] source, string extension, SoundCompileSettings settings, string sourceKey )
 	{
-		if ( settings.Normalize ) throw new NotSupportedException( "Normalizing a sound isn't done by managed code yet" );
-		if ( settings.TrimSilence ) throw new NotSupportedException( "Trimming a sound's silence isn't done by managed code yet" );
-
 		var data = Decode( source, extension );
 
 		// Native keeps an MP3 as it is unless something has to change its samples
@@ -80,6 +90,7 @@ internal static class SoundCompile
 		var rate = (int)data.SampleRate;
 		var samples = ToFloats( data );
 
+		if ( settings.TrimSilence ) samples = Trim( samples, channels, rate, settings );
 		if ( settings.Gain != 0 ) Scale( samples, MathF.Pow( 10, settings.Gain / 20 ) );
 
 		if ( settings.ForceMono && channels > 1 )
@@ -95,6 +106,8 @@ internal static class SoundCompile
 			samples = Resampler.Resample( samples, channels, rate, settings.Rate );
 			rate = settings.Rate;
 		}
+
+		if ( settings.Normalize ) Loudness.Normalize( samples, channels, rate );
 
 		if ( settings.Compress && rate != MixerRate )
 		{
@@ -114,8 +127,8 @@ internal static class SoundCompile
 
 		SetLoop( info, settings, data, sourceRate );
 
-		if ( !settings.Compress ) return OpenSoundFile.WriteWav( ToShorts( samples ), info );
-		if ( channels > 2 ) throw new NotSupportedException( $"An MP3 has one or two channels, not {channels}" );
+		// An MP3 holds one or two channels: more stay PCM
+		if ( !settings.Compress || channels > 2 ) return OpenSoundFile.WriteWav( ToShorts( samples ), info );
 
 		var (left, right) = Split( samples, channels );
 		var mp3 = Lame.Encode( left, right, rate, settings.Bitrate, out var encoderDelay );
@@ -158,7 +171,9 @@ internal static class SoundCompile
 
 	static bool ChangesSamples( SoundCompileSettings settings, int rate )
 	{
-		return settings.Gain != 0 || settings.ForceMono || settings.Rate > 0 && settings.Rate < rate;
+		if ( settings.TrimSilence || settings.Normalize || settings.Gain != 0 || settings.ForceMono ) return true;
+
+		return settings.Rate > 0 && settings.Rate < rate;
 	}
 
 	/// <summary>
@@ -202,14 +217,16 @@ internal static class SoundCompile
 	}
 
 	/// <summary>
-	/// The loop region in output sample frames: the settings' (seconds), else a WAV's own (its cue chunk's), else none.
+	/// The loop region in output sample frames: the settings' (seconds, from the start after trimming), else a WAV's own
+	/// (its cue chunk's), else none.
 	/// </summary>
 	static void SetLoop( OpenSoundInfo info, SoundCompileSettings settings, SoundData data, int sourceRate )
 	{
 		if ( settings.Loop )
 		{
-			info.LoopStart = Math.Clamp( (int)MathF.Round( settings.Start * info.Rate ), 0, info.Samples );
-			info.LoopEnd = settings.End > 0 ? Math.Clamp( (int)MathF.Round( settings.End * info.Rate ), 0, info.Samples ) : 0;
+			var last = Math.Max( info.Samples - 1, 0 );
+			info.LoopStart = Math.Clamp( (int)MathF.Round( settings.Start * info.Rate ), 0, last );
+			info.LoopEnd = settings.End > 0 ? Math.Clamp( (int)MathF.Round( settings.End * info.Rate ), 0, last ) : 0;
 			return;
 		}
 
@@ -245,12 +262,15 @@ internal static class SoundCompile
 		return floats;
 	}
 
+	/// <summary>
+	/// 16-bit samples, scaled as <see cref="ToFloats"/> reads them, so 16-bit PCM comes back as it was.
+	/// </summary>
 	static short[] ToShorts( float[] samples )
 	{
 		var shorts = new short[samples.Length];
 		for ( var i = 0; i < samples.Length; i++ )
 		{
-			shorts[i] = (short)Math.Clamp( MathF.Round( samples[i] * 32767 ), -32768, 32767 );
+			shorts[i] = (short)Math.Clamp( MathF.Round( samples[i] * 32768 ), -32768, 32767 );
 		}
 
 		return shorts;
@@ -275,6 +295,37 @@ internal static class SoundCompile
 		}
 
 		return (left, right);
+	}
+
+	/// <summary>
+	/// The samples from the first frame above the threshold to the last, with the padding. All of them if none is.
+	/// </summary>
+	static float[] Trim( float[] samples, int channels, int rate, SoundCompileSettings settings )
+	{
+		var threshold = MathF.Pow( 10, settings.TrimThreshold / 20 );
+		var frames = samples.Length / channels;
+		var first = -1;
+		var last = -1;
+
+		for ( var frame = 0; frame < frames; frame++ )
+		{
+			for ( var c = 0; c < channels; c++ )
+			{
+				if ( MathF.Abs( samples[frame * channels + c] ) <= threshold ) continue;
+
+				if ( first < 0 ) first = frame;
+				last = frame;
+				break;
+			}
+		}
+
+		if ( first < 0 ) return samples;
+
+		var pad = (int)MathF.Round( settings.TrimPadMs / 1000 * rate );
+		first = Math.Max( first - pad, 0 );
+		last = Math.Min( last + pad, frames - 1 );
+
+		return samples.AsSpan( first * channels, (last - first + 1) * channels ).ToArray();
 	}
 
 	static void Scale( float[] samples, float gain )

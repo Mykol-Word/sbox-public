@@ -54,6 +54,38 @@ public class SoundTests
 		Assert.AreEqual( 1000, crossings, 2 );
 	}
 
+	/// <summary>
+	/// Loudness as native's normalize measured these (its log): a stereo tone at 0.1 is -19.99 LUFS at 1 kHz and -21.83 at
+	/// 100 Hz (the K-weighting); a second of it then a second 40 dB down is gated to -20.70; shorter than a block (400 ms),
+	/// it's measured ungated, by its loudest channel.
+	/// </summary>
+	[TestMethod]
+	public void LoudnessMatchesNative()
+	{
+		Assert.AreEqual( -19.99, Loudness.Measure( Tone( 2, 1000, _ => 0.1f ), 2, 48000 ), 0.02 );
+		Assert.AreEqual( -21.83, Loudness.Measure( Tone( 2, 100, _ => 0.1f ), 2, 48000 ), 0.05 );
+		Assert.AreEqual( -20.70, Loudness.Measure( Tone( 2, 1000, t => t < 1 ? 0.1f : 0.001f ), 2, 48000 ), 0.02 );
+		Assert.AreEqual( -23.01, Loudness.Measure( Tone( 0.3, 1000, _ => 0.1f ), 2, 48000 ), 0.02 );
+	}
+
+	/// <summary>
+	/// A stereo tone at 48 kHz, both channels the same.
+	/// </summary>
+	static float[] Tone( double seconds, double hz, Func<double, float> amplitude )
+	{
+		var frames = (int)(seconds * 48000);
+		var samples = new float[frames * 2];
+		for ( var i = 0; i < frames; i++ )
+		{
+			var t = i / 48000.0;
+			var x = amplitude( t ) * (float)Math.Sin( 2 * Math.PI * hz * t );
+			samples[i * 2] = x;
+			samples[i * 2 + 1] = x;
+		}
+
+		return samples;
+	}
+
 	static short[] Shorts( byte[] pcm )
 	{
 		var shorts = new short[pcm.Length / 2];
