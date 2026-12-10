@@ -213,6 +213,10 @@ public partial class SoundFile : Resource, IValid
 		if ( Mounting.Directory.TryLoad( filename, out object sound ) && sound is SoundFile s )
 			return s;
 
+		// Compiled by managed code where that's used, else native's
+		if ( OpenSounds.Load( FileSystem.Mounted, filename.TrimStart( '/' ) ) is { } open )
+			return open;
+
 		var soundFilePointer = g_pSoundSystem.PrecacheSound( filename );
 		if ( soundFilePointer.IsNull )
 			return null;
@@ -251,6 +255,25 @@ public partial class SoundFile : Resource, IValid
 
 			return soundFile;
 		}
+	}
+
+	/// <summary>
+	/// A sound made from PCM's lip-sync and subtitle tracks, from wherever it was compiled to.
+	/// </summary>
+	internal void SetTracks( List<VisemeFrame> visemes, List<SubtitleTrack.Word> words )
+	{
+		Visemes = visemes is { Count: > 0 } ? new VisemeTrack( visemes ) : null;
+		Subtitles = words is { Count: > 0 } ? new SubtitleTrack( words ) : null;
+	}
+
+	/// <summary>
+	/// Stops a loaded sound and drops it, so the next load makes it again.
+	/// </summary>
+	internal static void Forget( string filename )
+	{
+		if ( !Loaded.Remove( filename, out var soundFile ) ) return;
+
+		SoundHandle.StopAll( soundFile.native );
 	}
 
 	internal static void ValidatePcmLayout( int dataLength, int channels, int format, uint sampleCount, ref int loopStart, ref int loopEnd )

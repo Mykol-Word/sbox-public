@@ -88,8 +88,7 @@ internal static class SoundCompile
 			channels = 1;
 		}
 
-		// Native's compiled sounds are at the mixer's rate whatever the source's or the setting's: a lower setting
-		// band-limits the sound, which then goes to the mixer's rate
+		// A lower setting band-limits the sound; native's compressed ones then go to the mixer's rate, its PCM ones stay
 		var sourceRate = rate;
 		if ( settings.Rate > 0 && settings.Rate < rate )
 		{
@@ -97,7 +96,7 @@ internal static class SoundCompile
 			rate = settings.Rate;
 		}
 
-		if ( rate != MixerRate )
+		if ( settings.Compress && rate != MixerRate )
 		{
 			samples = Resampler.Resample( samples, channels, rate, MixerRate );
 			rate = MixerRate;
@@ -126,7 +125,7 @@ internal static class SoundCompile
 	}
 
 	/// <summary>
-	/// The rate the engine mixes at, which every compiled sound is at.
+	/// The rate the engine mixes at, which every compressed sound is compiled to.
 	/// </summary>
 	const int MixerRate = 48000;
 

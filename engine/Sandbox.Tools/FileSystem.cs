@@ -185,7 +185,9 @@ public static class FileSystem
 		Transient = new LocalFileSystem( transientFolder );
 		Mounted.Mount( Transient );
 
-		// Images open-format models draw with are compressed into it
+		// Images open-format models draw with are compressed into it, and sounds compiled by managed code are kept in it
 		OpenTextures.Cache = Transient;
+		OpenSounds.Cache = Transient;
+		OpenSounds.Preferred = AssetSystem.IsManaged;
 	}
 }

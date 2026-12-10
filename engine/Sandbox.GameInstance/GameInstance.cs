@@ -423,6 +423,7 @@ internal class GameInstance : IGameInstance
 				Texture.Hotload( FileSystem.Mounted, file );
 				GltfModels.Hotload( FileSystem.Mounted, file );
 				PbrMaterialFiles.Hotload( FileSystem.Mounted, file );
+				OpenSounds.Hotload( file );
 			}
 		};
 
